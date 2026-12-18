@@ -1,8 +1,17 @@
 # Charts (directory names under charts/) enabled for automatic prd promotion
 # pull requests after a passing E2E run against non. One name per line.
 #
-# Deliberately empty. E2E runs on every apps release, but promotion to prd
-# stays a manual Promote PRD dispatch until a chart is opted in here, so a
-# passing run opens nothing. Add charts one at a time, and for a chart whose
-# prd pin sits a major version behind its appVersion, only after the
+# Listing a chart only opens the pull request: values-prd.yaml is code-owned,
+# so nothing reaches prd until the code owner merges it. Delete a line to go
+# back to a manual Promote PRD dispatch for that chart.
+#
+# usersrole is left out on purpose: it is being decommissioned. Add a chart
+# whose prd pin sits a major version behind its appVersion only after the
 # cross-generation check in docs/prd-promotion.md.
+authui
+container
+identity-service
+profile-service
+rolesui
+servicediscovery
+usersui
