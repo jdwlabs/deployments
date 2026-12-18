@@ -9,15 +9,14 @@ name: Promote PRD
 # Triggers:
 # - workflow_run on E2E: after a passing E2E run of main's workflow against
 #   non, every chart listed in .github/prd-auto-promote whose appVersion
-#   differs from the pinned prd tag gets a promotion PR. That list is empty
-#   today, so a passing run logs that there is nothing to do and a failing run
-#   skips this workflow. E2E runs on every apps release (see
+#   differs from the pinned prd tag gets a promotion PR. A failing run skips
+#   this workflow. E2E runs on every apps release (see
 #   .github/workflows/e2e.yml). A workflow_run trigger resolves names only
 #   within this repository, so "E2E" here is that file's `name:` and the two
 #   must change together.
 # - workflow_dispatch: promote a single chart on demand, optionally to an
 #   explicit tag (defaults to the chart's current appVersion). The only path
-#   that promotes anything while the allowlist is empty.
+#   for a chart that is not on the allowlist.
 #
 # Whichever path supplies the tag, prd is only ever pinned to
 # <tag>@sha256:<index digest>: a bare tag is resolved against the registry
@@ -96,10 +95,14 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@v7.0.1
+        with:
+          # Proposals are always built on main, whatever ref dispatched this.
+          ref: main
 
       - name: Determine promotion candidates
         id: candidates
         env:
+          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
           EVENT: ${{ github.event_name }}
           INPUT_APP: ${{ inputs.app }}
           INPUT_TAG: ${{ inputs.tag }}
@@ -112,8 +115,12 @@ jobs:
           # shellcheck source=/dev/null
           source tools/parse-prd-auto-promote.sh
 
-          chart_app_version() {
-            sed -n 's/^appVersion:[[:space:]]*"\{0,1\}\([^"]*\)"\{0,1\}[[:space:]]*$/\1/p' "charts/$1/Chart.yaml" | head -1
+          app_version() {
+            sed -n 's/^appVersion:[[:space:]]*"\{0,1\}\([^"]*\)"\{0,1\}[[:space:]]*$/\1/p' | head -1
+          }
+          chart_app_version() { app_version < "charts/$1/Chart.yaml"; }
+          prd_tag() {
+            sed -n '/^image:/,/^[^[:space:]]/ s/^  tag:[[:space:]]*"\{0,1\}\([^"]*\)"\{0,1\}[[:space:]]*$/\1/p' "charts/$1/values-prd.yaml" | head -1
           }
 
           # Both values flow into file paths, git refs, sed replacements and PR
@@ -198,6 +205,7 @@ jobs:
             if [ -z "$allowlist" ] && [ "$allowlist_invalid" -eq 0 ]; then
               echo "No charts are enabled for automatic prd promotion (.github/prd-auto-promote has no entries). Nothing to do."
             fi
+            git cat-file -e "${TESTED_SHA}^{commit}" 2>/dev/null || git fetch -q --depth=1 origin "$TESTED_SHA"
             for app in $allowlist; do
               if [ ! -f "charts/${app}/values-prd.yaml" ]; then
                 echo "::warning::allowlisted chart '${app}' has no values-prd.yaml; skipping."
@@ -212,12 +220,25 @@ jobs:
                 echo "::warning::charts/${app}/Chart.yaml appVersion '${tag}' is not a valid image tag; skipping."
                 continue
               fi
+              # Checked before the registry is asked, so an outage cannot fail a
+              # run over charts that have nothing to promote.
+              current=$(prd_tag "$app")
+              if [ "${current%%@*}" = "$tag" ]; then
+                echo "[${app}] prd already runs ${tag}; nothing to promote."
+                continue
+              fi
+              # main can move while E2E runs. The bump that moved it dispatches
+              # an E2E run of its own, and that run proposes the version.
+              tested=$(git show "${TESTED_SHA}:charts/${app}/Chart.yaml" | app_version) || tested=""
+              if [ "$tested" != "$tag" ]; then
+                echo "::notice::[${app}] appVersion is ${tag} but this E2E run started from ${tested:-no version}; leaving it to the next run."
+                continue
+              fi
               # Unlike the skips above, an unresolvable digest is an error, not
               # a warning: the chart is enabled for promotion and its tag exists
               # in the chart, so silence here would look like "nothing to
-              # promote" while auto-promotion was in fact broken. Remaining
-              # charts are still processed so one run surfaces every problem,
-              # then the run fails.
+              # promote" while auto-promotion was in fact broken. The other
+              # charts are still proposed, then the run fails.
               if ! ref=$(pin_reference "$app" "$tag"); then
                 echo "::error::[${app}] could not resolve appVersion '${tag}' to an image index digest; skipping this chart and failing the run. prd pins digests, never bare tags - see docs/prd-promotion.md."
                 unresolved=$((unresolved + 1))
@@ -248,10 +269,7 @@ jobs:
             esac
           done < candidates.txt
 
-          if [ "$unresolved" -ne 0 ]; then
-            echo "::error::${unresolved} allowlisted chart(s) could not be resolved to an image index digest; failing rather than promoting a mutable tag."
-            exit 1
-          fi
+          echo "unresolved=${unresolved}" >> "$GITHUB_OUTPUT"
 
           if [ "$allowlist_invalid" -ne 0 ]; then
             echo "::error::.github/prd-auto-promote contains an entry that failed chart-name validation (see ::error:: above); failing rather than silently skipping it."
@@ -263,99 +281,20 @@ jobs:
           GH_TOKEN: ${{ steps.bot-token.outputs.token || github.token }}
           REPO: ${{ github.repository }}
           TRIGGER_URL: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.html_url || format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
-          TRIGGER_DESC: ${{ github.event_name == 'workflow_run' && 'passing E2E run against non' || format('manual dispatch by @{0}', github.actor) }}
+          TRIGGER_DESC: ${{ github.event_name == 'workflow_run' && 'passing E2E run against non, API services only' || format('manual dispatch by @{0}', github.actor) }}
+          E2E_BACKED: ${{ github.event_name == 'workflow_run' }}
+          UNRESOLVED: ${{ steps.candidates.outputs.unresolved }}
         run: |
-          # Anchored to the two-space indent so only the direct child of the
-          # top-level image block matches, never a nested tag key.
-          prd_tag() {
-            sed -n '/^image:/,/^[^[:space:]]/ s/^  tag:[[:space:]]*"\{0,1\}\([^"]*\)"\{0,1\}[[:space:]]*$/\1/p' "charts/$1/values-prd.yaml" | head -1
-          }
-
-          main_sha=$(gh api "repos/${REPO}/git/ref/heads/main" --jq .object.sha)
-
-          while read -r app tag; do
+          failed=0
+          while read -r app ref; do
             [ -z "$app" ] && continue
-            file="charts/${app}/values-prd.yaml"
-            current=$(prd_tag "$app")
-
-            if [ "$current" = "$tag" ]; then
-              echo "[${app}] prd already pins ${tag}; nothing to promote."
-              continue
+            if ! bash tools/open-promotion-pr.sh "$app" "$ref" < /dev/null; then
+              echo "::error::[${app}] the promotion pull request could not be opened or updated."
+              failed=$((failed + 1))
             fi
-
-            branch="chore/promote-${app}-prd"
-
-            # Always rebuild the promotion branch from the current main tip so
-            # each PR is a clean single-commit diff and reruns are idempotent.
-            if gh api "repos/${REPO}/git/ref/heads/${branch}" >/dev/null 2>&1; then
-              gh api -X PATCH "repos/${REPO}/git/refs/heads/${branch}" \
-                -f sha="$main_sha" -F force=true >/dev/null
-            else
-              gh api -X POST "repos/${REPO}/git/refs" \
-                -f ref="refs/heads/${branch}" -f sha="$main_sha" >/dev/null
-            fi
-
-            # Change ONLY the image.tag line: the direct (two-space indented)
-            # child of the top-level image block. The reference was validated
-            # against the Docker tag grammar plus an anchored 64-hex digest
-            # suffix, so it cannot carry sed metacharacters into the
-            # replacement.
-            cp "$file" /tmp/values-prd-before.yaml
-            sed -i "/^image:/,/^[^[:space:]]/ s|^\(  tag:[[:space:]]*\).*|\1\"${tag}\"|" "$file"
-            removed=$(diff /tmp/values-prd-before.yaml "$file" | grep '^<' || true)
-            changed=$(printf '%s\n' "$removed" | grep -c '^<' || true)
-            if [ "$changed" -ne 1 ] || ! printf '%s\n' "$removed" | grep -q '^<   tag:'; then
-              echo "::error::[${app}] expected exactly one changed line (the image tag) in ${file}, got ${changed}; skipping this chart."
-              git checkout -- "$file"
-              continue
-            fi
-
-            # Commit through the contents API: the commit is created server-side,
-            # signed by GitHub, and authored by the bot identity behind GH_TOKEN.
-            file_sha=$(gh api "repos/${REPO}/contents/${file}?ref=${branch}" --jq .sha)
-            gh api -X PUT "repos/${REPO}/contents/${file}" \
-              -f message="chore(${app}): promote prd image tag to ${tag}" \
-              -f branch="${branch}" \
-              -f sha="${file_sha}" \
-              -f content="$(base64 -w0 "$file")" >/dev/null
-            git checkout -- "$file"
-            echo "[${app}] pushed promotion commit ${current} -> ${tag} on ${branch}."
-
-            existing=$(gh pr list -R "$REPO" --head "$branch" --state open --json number --jq length)
-            if [ "$existing" -gt 0 ]; then
-              echo "[${app}] promotion PR already open for ${branch}; branch updated in place."
-              continue
-            fi
-
-            # The "CI is green" line below names required-check job contexts
-            # ("lint", "template", "validate-config") as literal text — keep
-            # it in lockstep with any rename/merge/removal of those jobs and
-            # with .github/rulesets/baseline.json (see that ruleset's
-            # apply.sh for the required-check rename procedure).
-            cat > /tmp/pr-body.md <<EOF
-          Automated prd promotion proposal opened by the Promote PRD workflow.
-
-          | | |
-          |---|---|
-          | Chart | \`charts/${app}\` |
-          | prd image tag | \`${current}\` -> \`${tag}\` |
-          | Trigger | ${TRIGGER_DESC} (${TRIGGER_URL}) |
-
-          This PR changes **only** \`image.tag\` in \`charts/${app}/values-prd.yaml\`.
-          Chart.yaml (\`version\`, \`appVersion\`) is untouched by design - see
-          docs/prd-promotion.md for the versioning contract.
-
-          ## Reviewer checklist
-
-          - [ ] The target tag's image is verified to supersede the currently pinned image (two release generations may coexist; a numerically newer-looking tag is not proof).
-          - [ ] The digest is the tag's manifest **index** digest, as resolved in this run's log - not a per-architecture child digest, which would read as drift against every other tool.
-          - [ ] CI is green: lint, template (values-prd stack renders), validate-config.
-          - [ ] Rollback plan understood: revert this PR to re-pin \`${current}\`; ArgoCD syncs the revert like any other merge.
-
-          Merging this PR causes ArgoCD to sync prd to the new tag automatically.
-          EOF
-
-            gh pr create -R "$REPO" --base main --head "$branch" \
-              --title "chore(${app}): promote prd image tag to ${tag}" \
-              --body-file /tmp/pr-body.md
           done < candidates.txt
+
+          if [ "$UNRESOLVED" -ne 0 ]; then
+            echo "::error::${UNRESOLVED} allowlisted chart(s) could not be resolved to an image index digest and were not proposed, rather than promoting a mutable tag."
+          fi
+          [ "$((failed + UNRESOLVED))" -eq 0 ]

@@ -130,6 +130,14 @@ jobs:
         run: shellcheck -x tools/parse-prd-auto-promote.sh tools/tests/test-parse-prd-auto-promote.sh
       - name: Allowlist parser tests
         run: bash tools/tests/test-parse-prd-auto-promote.sh
+      - name: Shellcheck the promotion tooling
+        run: >-
+          shellcheck -x tools/open-promotion-pr.sh
+          tools/tests/test-open-promotion-pr.sh tools/tests/test-promotion-candidates.sh
+      - name: Promotion pull request tests
+        run: bash tools/tests/test-open-promotion-pr.sh
+      - name: Promotion candidate tests
+        run: bash tools/tests/test-promotion-candidates.sh
       - name: Shellcheck the ruleset tests
         run: shellcheck -x tools/tests/test-rulesets.sh
       - name: Ruleset tests
