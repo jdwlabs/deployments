@@ -40,8 +40,8 @@ This repo is the GitOps delivery layer for the jdwlabs tenant: merging to
 Required CI contexts live in `.github/rulesets/baseline.json` and are applied
 to GitHub by hand (`apply.sh`) after merge. Renaming, merging or removing a CI
 job needs the ordered procedure in `apply.sh`'s header, or every PR becomes
-unmergeable. `.github/workflows/promote-prd.yml` hardcodes the same job names
-in its generated PR body; update it in lockstep.
+unmergeable. `tools/open-promotion-pr.sh` hardcodes the same job names in the
+PR body it generates; update it in lockstep.
 
 ## Concurrency
 

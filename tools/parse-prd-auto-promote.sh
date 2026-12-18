@@ -4,7 +4,7 @@
 #
 # Isolated from .github/workflows/promote-prd.yml so the CRLF-handling and
 # chart-name validation it does can be unit tested directly rather than only
-# through the workflow's own dormant auto-promotion trigger.
+# through the workflow's own trigger, which no pull request can exercise.
 #
 # `\r` is stripped before comment/blank-line stripping and before validation,
 # unconditionally -- not just because the allowlist file is pinned to LF via
