@@ -33,12 +33,12 @@ with releases whose chart content did not change.
    runs on `main`; a dispatch with `-f canary=version` or
    `-f canary=credentials` forces a failure to prove the gate can go red.
 3. On E2E **success** of a run on `main`, `Promote PRD` runs (it also
-   supports direct `workflow_dispatch`, the only path that promotes anything
-   today):
+   supports direct `workflow_dispatch`, the only path for a chart that is not
+   on the allowlist):
    - For every chart listed in [`.github/prd-auto-promote`](../.github/prd-auto-promote)
-     whose `appVersion` differs from the pinned prd tag, it opens (or
-     force-refreshes) a single-commit PR on branch `chore/promote-<app>-prd`
-     changing only `image.tag` in that chart's `values-prd.yaml`.
+     whose `appVersion` differs from the pinned prd tag, it opens (or, for
+     a newer version, updates) a single-commit PR on branch
+     `chore/promote-<app>-prd` changing only `image.tag` in that chart's `values-prd.yaml`.
    - Charts not in the allowlist are never auto-proposed.
 4. Normal CI (lint, template with the prd values stack, validate-config) runs
    on the PR. The code owner reviews and merges; ArgoCD syncs prd.
@@ -106,8 +106,10 @@ explicitly.
 - Every candidate is re-checked for a digest before any PR is opened, so a
   bare tag cannot reach `values-prd.yaml` even if the resolution step is later
   changed to permit one.
-- The promotion branch is rebuilt from `main` on every run — reruns are
-  idempotent and PRs never accumulate stale commits.
+- An open PR that already proposes the version is left alone, review included.
+  A newer version replaces its one commit with one built on `main`, so PRs
+  never accumulate commits. If such a PR conflicts with `main`, close it and
+  dispatch `Promote PRD` for the chart to rebuild it.
 - The commit is created through the GitHub contents API, so it is signed and
   attributable to the bot App.
 - The `PRD Promotion Review Gate` ruleset plus `.github/CODEOWNERS` block
@@ -126,7 +128,9 @@ explicitly.
 ## Rollback
 
 Revert the promotion PR. The revert re-pins the previous tag and ArgoCD syncs
-it like any other merge. Image tags are never deleted from the registry, so a
+it like any other merge. For a chart in `.github/prd-auto-promote`, delete its
+line in the same pull request: `appVersion` still names the bad version, so the
+next passing E2E run would propose it again. Image tags are never deleted from the registry, so a
 revert is always executable.
 
 That invariant covers every tag, including ones no environment points at any
@@ -148,32 +152,28 @@ grep -H 'tag:' charts/*/values-prd.yaml     # what prd runs (digest-pinned)
 grep -H appVersion charts/*/Chart.yaml      # what non runs
 ```
 
-Five charts — `authui`, `container`, `rolesui`, `servicediscovery`, and
-`usersui` — track their current major line. They trail `appVersion` by a patch
-or two at a time, which is ordinary promotion lag rather than a version gap —
-how far each one trails right now is what the drift check below answers, and
-naming a distance here would only go stale. For these, a numerically newer
-`appVersion` is a normal promotion candidate: the frontend generation split
-that once made the pinned image functionally ahead of the main line — the
-`/api/route-remotes` versus `/api/remotes` remotes contract — is closed.
+Every app chart tracks its current major line. A prd pin that trails
+`appVersion` is ordinary promotion lag, not a version gap — the drift check
+below answers how far each one trails — and a numerically newer `appVersion` is
+a normal promotion candidate.
 
-`usersrole` is the exception and the one real gap. Its prd pin is still on the
-`0.x` line while `appVersion` has moved to `1.x`, so it remains a generation
-behind and needs a promotion of its own. It is also the only chart to which
-the cross-generation verification below still applies; for the other five that
-work is finished, not pending.
+`.github/prd-auto-promote` lists every app chart except `usersrole`, which is
+being decommissioned and stays a manual `workflow_dispatch`. The
+`apps-deployed` → E2E → `Promote PRD` chain (see
+[How promotion works](#how-promotion-works)) opens a pull request for each
+listed chart that is behind, and prd still moves only when the code owner
+merges it. A failing E2E run is visible in the Actions tab and skips
+`Promote PRD`.
 
-`.github/prd-auto-promote` is empty by decision. The `apps-deployed` → E2E →
-`Promote PRD` chain is wired (see [How promotion works](#how-promotion-works))
-and takes effect once the `non` environment and its secrets exist. Then a
-passing run finds no allowlisted chart and opens nothing, and a failing run is
-visible in the Actions tab and skips `Promote PRD`. Promotion is a
-`workflow_dispatch` until a chart is added to the allowlist.
+The E2E gate tests only the API services in `.github/e2e-version-targets`. A
+pull request for any other chart is opened on a pass that says nothing about
+that chart, and its body says so: check it on non before merging. A chart whose
+`appVersion` moved while E2E was running is left to the run for that bump.
 
 ## What the drift check covers
 
-Because promotion is a manual dispatch, a release can reach non and simply
-never reach prd. Nothing on the release path notices: the apps release job, the
+Because promotion waits for a review, and an unlisted chart for a dispatch, a
+release can reach non and simply never reach prd. Nothing on the release path notices: the apps release job, the
 deliver jobs, and the self-merging chart bump all succeed without ever touching
 `values-prd.yaml`. That gap was found once by reading these files by hand
 during an incident, four days and three container versions after it opened.
@@ -385,8 +385,8 @@ PRs only move `image.tag`.
 remotes-API contract. They crossed onto the current line together, and they
 move as a set whenever that contract changes:
 
-1. Verify in non that the shell and all remotes work as a set (this is what
-   the E2E suite exercises).
+1. Verify in non that the shell and all remotes work as a set. The E2E gate
+   does not do this: it tests only the API services.
 2. Promote the set in one coordinated window: one bot PR per app (reviewable
    independently), merged consecutively, with ArgoCD expected to converge
    within the window. Schedule in a low-traffic period.
@@ -397,13 +397,14 @@ A patch step that leaves the remotes contract untouched does not need the full
 coordinated window, but keeping the four aligned is cheaper than reasoning
 each time about which pairings are safe to split.
 
-### Phase 3 — enable steady-state auto-promotion
+### Phase 3 — steady-state auto-promotion
 
-The E2E trigger chain is wired and takes effect once the `non` environment
-and its secrets exist. When steady-state auto-promotion is decided on, add
-apps to `.github/prd-auto-promote` one at a time — `servicediscovery` first, being
-decoupled and already level. From then on every passing non E2E run proposes
-at most a one-version step per app, and the review burden per PR is small.
+Enabled for the charts in `.github/prd-auto-promote`. They were added together
+rather than one at a time because every prd pin already equalled its
+`appVersion`, so there was no backlog for the first run to propose. The
+proposals are separate pull requests: when several module-federation charts
+(`container`, `authui`, `rolesui`, `usersui`) are proposed at once, review and
+merge them together. To disable a chart, delete its line.
 
 ## Why the release App keeps a pull-request-scoped bypass
 

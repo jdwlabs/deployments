@@ -37,7 +37,7 @@
 #   3. Edit baseline.json again to ADD the new context(s), merge, then run
 #      `./apply.sh` a second time to re-require them.
 #
-# Related: .github/workflows/promote-prd.yml hardcodes required-check job
+# Related: tools/open-promotion-pr.sh hardcodes required-check job
 # names ("lint", "template", "validate-config") into a generated PR body —
 # update that in the same lockstep if the renamed/removed job is one of them.
 

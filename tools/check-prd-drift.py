@@ -4,8 +4,8 @@
 The release pipeline in the apps repo bumps `Chart.yaml` `appVersion` here by
 direct bot commit, which moves non. Nothing moves prd: `values-prd.yaml`
 `image.tag` is written only by the promotion workflow, and that workflow
-proposes only the charts on its allowlist, which is empty today. So the two
-files drift apart silently, and every signal on the way stays green while they
+proposes only the charts on its allowlist and waits for a review. So the two
+files can drift apart silently, and every signal on the way stays green while they
 do — the release job succeeds, each deliver job succeeds, the chart-bump PR
 self-merges. Nothing in that chain has an opinion about prd, because nothing in
 that chain touches prd.
