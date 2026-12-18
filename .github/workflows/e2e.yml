@@ -41,7 +41,8 @@ permissions: {}
 # cancelled (that skips teardown and leaves ephemeral users behind), but the
 # group holds at most one queued run: a newer dispatch replaces a pending one.
 # That includes a hand-dispatched canary replacing a pending apps-deployed run,
-# which costs little while the auto-promote list is empty.
+# which delays promotion pull requests until the next passing run: that run
+# compares every allowlisted chart with its prd pin, so it catches up.
 concurrency:
   group: e2e-non
   cancel-in-progress: false
