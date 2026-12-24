@@ -1,0 +1,6 @@
+enabled: false
+environment: non
+dryRun: true
+apiHost: usersrole.non.jdwlabs.com
+externalSecret:
+  key: jdwlabs/e2e/non

@@ -1,0 +1,12 @@
+{{- if .Values.enabled }}
+{{- include "e2e-sweeper.guard" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    app.kubernetes.io/name: e2e-sweeper
+data:
+  sweep.py: |
+{{ .Files.Get "files/sweep.py" | indent 4 }}
+{{- end }}

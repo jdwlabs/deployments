@@ -1,0 +1,6 @@
+apiVersion: v2
+name: e2e-sweeper
+description: CronJob that removes test users the live e2e suites left behind in non
+type: application
+version: 0.1.0
+appVersion: "3.13"
