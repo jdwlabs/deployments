@@ -43,6 +43,8 @@ envs:
   # leaves the service graph and the trace-to-logs correlation empty even though
   # spans are being received.
   OTEL_SERVICE_NAME: servicediscovery
+  # Non also serves frontends run on localhost; the built-in default refuses them.
+  SD_CORS_ALLOWED_ORIGIN_PATTERNS: "https://*.jdwlabs.com,http://localhost:[*],https://localhost:[*]"
 
 serviceDiscovery:
   # These two keys are the whole schema the binary decodes: /api/remotes serves
