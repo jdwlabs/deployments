@@ -18,6 +18,7 @@ deployments/
 │       └── config.yaml  # Defines apps for prod environment
 └── charts/
     ├── common/                # Library chart: shared workload scaffold
+    ├── e2e-gate/              # Library chart: post-sync end-to-end check (docs/e2e-gate.md)
     └── <chart-name>/
         ├── Chart.yaml         # Declares the file://../common dependency
         ├── templates/         # One-line includes of common.* + app-specific extras

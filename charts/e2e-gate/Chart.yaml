@@ -1,0 +1,5 @@
+apiVersion: v2
+name: e2e-gate
+description: Library chart rendering the in-cluster end-to-end check that runs after a sync, with its credentials and alert
+type: library
+version: 0.1.0

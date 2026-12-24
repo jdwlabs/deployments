@@ -137,3 +137,11 @@ envs:
   ID_DB_MAX_CONNECTIONS: "5"
   ID_DB_MIN_CONNECTIONS: "2"
   UR_JWT_EXPIRATION_TIME_MS: "7200000"
+
+# In-cluster end-to-end check run after each sync. Off until docs/e2e-gate.md's
+# prerequisites are met.
+e2eGate:
+  enabled: false
+  image:
+    repository: ghcr.io/jdwlabs/platform-e2e-api
+    tag: 0.0.1@sha256:68e94bbe287eb0b975b609bc05a2dad76e143a61444f4e80fa070a604a2d6b87
