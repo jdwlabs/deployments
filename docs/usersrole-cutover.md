@@ -22,9 +22,10 @@ deploy is coupled to any step.
 
 | Check | non | prd |
 |---|---|---|
-| Go issuer origin equals what the JVM stamps (`https://usersrole.<env>.jdwlabs.com:443`) | done (#259) | #260 |
+| Go issuer origin equals what the JVM stamps (`https://usersrole.<env>.jdwlabs.com:443`) | done (#259) | done (#260) |
 | Tenant appset uses ServerSideDiff with no HTTPRoute ignores, so `matches` reach the cluster | done (platform #464) | done |
 | App has `prune: true`, so reverting `ingress` deletes the route | yes | yes |
+| The running Go image sends the JVM's `Cache-Control: no-store`, HSTS and `X-XSS-Protection` headers (apps #306), checked on the service before its route merges | not required | **open** |
 
 Why the issuer origin has `:443`: the JVM builds `iss` and `aud` from the
 forwarded request URL, and the gateway sets `X-Forwarded-Port`, so every token
@@ -105,6 +106,93 @@ Known, accepted differences (JVM → Go):
 - Reading your own profile right after deleting it, with a token that still
   carries its `profile_id`: 403 → 404. Go authorises from the claim, finds
   nothing and says so.
+- Go takes roles from the token; the JVM reads them again on every request. A
+  user whose `ADMIN` role is revoked keeps admin access to profiles until the
+  token expires, up to two hours.
+- The JVM looks the user up by email on every request, so a user who is deleted
+  or changes their email gets 401 at once. Go accepts their token until it
+  expires, up to two hours, a deleted admin's included.
+- A non-admin who deletes and recreates their profile gets 403 on calls that
+  name the profile id (the profile, its addresses and its icon) until they sign
+  in again, because the token still carries the old `profile_id`.
+- Go caps the whole upload request at 2 MiB; the JVM caps the file at 2 MB
+  inside a 4 MB request. An icon just under 2 MiB passes the UI's check and Go
+  answers 400.
+
+A Go route with `maxBodySize` set also renders a `ClientSettingsPolicy`. The
+gateway applies the body limit of the route that matched, so without it an icon
+upload over 1m on a moved path is refused with a 413.
+
+Without signing in, an unauthenticated refusal tells the two backends apart:
+both answer 401, but the JVM sends `access-denied-reason` twice and Go once.
+
+```sh
+h=https://usersrole.<env>.jdwlabs.com
+reasons() { curl -s -o /dev/null -D - "$1" | grep -ci '^access-denied-reason'; }
+reasons $h/api/profiles        # 1: Go
+reasons $h/api/nothing         # 2: JVM
+curl -s $h/actuator/info       # JVM: artifact "usersrole"
+```
+
+The count is a quirk of the JVM, so confirm it with the Go service's logs or
+metrics, where the same request appears.
+
+### Signed-in check (prd)
+
+prd has no test account, so a signed-in person clicks through after the merge,
+on `https://container.prd.jdwlabs.com` with the browser's network tab open.
+Sign in fresh, then:
+
+1. Open the account menu and choose **Profile**. The form shows the stored
+   names and the same birthdate as before the merge. Note it before merging.
+2. Change the middle name, submit, reload, then change it back.
+3. On the account page it returns to (`/users/user/<id>`), add an address, edit
+   it, delete it.
+4. Only if the profile has no icon, or you hold a copy of the current one: add
+   an icon between 1 MB and 1.9 MB, reload and see it shown, then delete it or
+   upload the original again.
+5. Open `/users/profiles`. Admins see the grid with birthdates; sorting and the
+   date filter on that column work. Others are refused, as before.
+
+With no profile yet, step 1 shows the add form instead: create one, run the
+rest, then delete it from the account page.
+
+Pass: every `/api/profiles` request is 2xx (a 404 is normal only before a
+profile exists) and there is no CORS error in the console.
+
+### Checks an agent runs after the merge
+
+Read every pod's log, not one picked by `deploy/`. `--tail=-1` is needed,
+because a label selector otherwise returns ten lines per pod:
+
+```sh
+kubectl -n jdwlabs-prd logs -l app.kubernetes.io/instance=jdwlabs-profile-service-prd \
+  --prefix --tail=-1 --since=1h |
+  grep -E '/api/profiles|did not verify|"level":"(WARN|ERROR)"'
+kubectl -n jdwlabs-prd get pods -l app.kubernetes.io/instance=jdwlabs-profile-service-prd
+```
+
+Read the raw counters, not `increase()`: a series starts at its first request,
+so `increase()` reports 0 for a single 5xx or 401. Run both before the merge
+and again after it, and compare. Set the window to the time since the merge.
+
+```promql
+sum by (pod, method, uri, status) (max_over_time(http_server_requests_seconds_count{namespace="jdwlabs-prd",container="profile-service",uri!~"/actuator.*"}[48h]))
+sum by (pod, method, uri, status) (max_over_time(http_server_requests_seconds_count{namespace="jdwlabs-prd",container="profile-service",status=~"5.."}[48h]))
+```
+
+The second returns nothing when healthy. A 401 from an unauthenticated probe is
+expected in the first.
+
+### What nothing else catches
+
+The moved path has no JVM fallback and normally one Go replica. A crashed or
+unready pod means 502 or 503 from the gateway, which the service's own logs and
+counters never see. `/actuator/health` does not check the database, so the pod
+stays ready while every request answers 500. No alert fires on 5xx from this
+service. Through the soak, watch pod restarts and readiness, the 5xx query
+above, and the unauthenticated `GET /api/profiles` (401 when the pod answers).
+A valid signed-in request is the only one of these that exercises the database.
 
 ## Soak and abort criteria
 
@@ -117,7 +205,15 @@ next step. Abort (roll back) on any of:
 - p95 or p99 for the moved `uri` above the JVM's figure for the same `uri`,
   from `http_server_requests_seconds` on both sides
 - any authorisation anomaly: a 200 where the JVM gave 403, or the reverse,
-  outside the two differences above
+  outside the accepted differences above
+- the Go pod restarting, or staying unready
+- the Go route or its `ClientSettingsPolicy` not accepted five minutes after
+  the merge, or a moved path answering 502, 503 or a gateway 404
+- in a browser: a CORS error, a 400 or 413 on an icon under 1.9 MB, or a
+  birthdate that differs from before the step
+
+A `did not verify` line whose error is token expiry means sign in again; an
+issuer, audience or signature error is an abort.
 
 prd carries almost no organic API traffic: 7 days before step 1, the JVM saw
 445 requests, all `uri=UNKNOWN`. A latency comparison there needs synthetic
@@ -165,7 +261,8 @@ Revert the step's PR. ArgoCD prunes the Go route within one sync, and the JVM's
 catch-all takes the path back. Tokens are interchangeable in both directions
 because the issuer origin matches, so nobody is signed out.
 
-Rehearsed in non: see the step-1 record below.
+Rehearsed in non on step 1 (#262, re-applied by #263): the JVM answered
+`/api/profiles` again 6s after the revert merged.
 
 ## Decommission gate
 
@@ -191,4 +288,6 @@ Baseline, 24h max of `container_memory_working_set_bytes` on 2026-09-23:
 
 | Step | env | Live | Verified | Rolled back |
 |---|---|---|---|---|
-| 1 | non | | | |
+| 1 | non | 2026-09-23 (#261) | 2026-12-24: 7 days of metrics show no 5xx on the moved paths, 401s only from unauthenticated probes, no `did not verify` in its current logs | rehearsed, 6s (#262) |
+| 1 | prd | | | |
+| 2 | non | 2026-10-13 (#266) | | |
