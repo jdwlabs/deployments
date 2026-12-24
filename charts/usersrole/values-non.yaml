@@ -36,6 +36,8 @@ envs:
   UR_JWT_EXPIRATION_TIME_MS: "7200000"
   # Non also serves frontends run on localhost; the built-in default refuses them.
   UR_CORS_ALLOWED_ORIGIN_PATTERNS: "https://*.jdwlabs.com,http://localhost:[*],https://localhost:[*]"
+  # Closed by default; the live test suite registers its own accounts here.
+  UR_PUBLIC_SIGN_UP_ENABLED: "true"
 
 envSecrets:
   - secretKey: UR_PG_USERNAME

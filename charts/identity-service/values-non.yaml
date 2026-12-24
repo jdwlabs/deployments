@@ -38,6 +38,8 @@ envs:
   ID_JWT_ISSUER_ORIGIN: https://usersrole.non.jdwlabs.com:443
   # Non also serves frontends run on localhost; the built-in default refuses them.
   ID_CORS_ALLOWED_ORIGIN_PATTERNS: "https://*.jdwlabs.com,http://localhost:[*],https://localhost:[*]"
+  # Closed by default; matches usersrole, which serves /auth here today.
+  ID_PUBLIC_SIGN_UP_ENABLED: "true"
 
 externalSecrets:
   - refreshInterval: 1m
