@@ -2,7 +2,7 @@ apiVersion: v2
 name: identity-service
 description: A Helm chart for the Go identity service serving the auth, users and roles operations
 type: application
-version: 0.2.0
+version: 0.2.1
 appVersion: "0.0.14"
 dependencies:
   - name: common

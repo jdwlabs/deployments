@@ -127,8 +127,9 @@ load from a real account.
 
 The same harness with `--account` logs in as one pre-existing test account
 instead of registering users. Create that account once, outside any agent
-session (the password is a credential): `POST /auth/user` on the prd host,
-default role only, no ADMIN, so the admin-only 403 is exercised. Keep the
+session (the password is a credential): an admin sends `POST /api/users` on the
+prd host, because public sign-up is closed there. Default role only, no ADMIN,
+so the admin-only 403 is exercised. Keep the
 credential in Vault and export it only in the shell that runs the load:
 
 ```sh
