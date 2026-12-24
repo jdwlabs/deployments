@@ -4,8 +4,10 @@
 [![Release](https://github.com/jdwlabs/deployments/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/jdwlabs/deployments/actions/workflows/release.yml)
 [![License](https://img.shields.io/badge/License-PolyForm%20NonCommercial%201.0-blue)](https://polyformproject.org/licenses/noncommercial/1.0.0/)
 
-GitOps deployment repository for the `jdwlabs` tenant on the Jdwlabs platform. ArgoCD reads this repo via the
-`jdwlabs-deployments` ApplicationSet to deploy applications into tenant-owned namespaces.
+Helm charts and Argo CD configuration that deploy the [jdwlabs apps](https://github.com/jdwlabs/apps): merging to `main` rolls out to non-production, and production image versions change only through reviewed promotion pull requests.
+
+The platform's `jdwlabs-deployments` ApplicationSet reads this repository and deploys each app into a namespace that the
+`jdwlabs` tenant owns.
 
 ## Repository Structure
 
@@ -13,17 +15,19 @@ GitOps deployment repository for the `jdwlabs` tenant on the Jdwlabs platform. A
 deployments/
 ├── argocd/
 │   ├── non/
-│   │   └── config.yaml  # Defines apps for non-prod environment
+│   │   └── config.yaml        # Defines apps for non-prod environment
 │   └── prd/
-│       └── config.yaml  # Defines apps for prod environment
-└── charts/
-    ├── common/                # Library chart: shared workload scaffold
-    └── <chart-name>/
-        ├── Chart.yaml         # Declares the file://../common dependency
-        ├── templates/         # One-line includes of common.* + app-specific extras
-        ├── values.yaml        # Base values
-        ├── values-non.yaml    # Non-prod overrides
-        └── values-prd.yaml    # Prod overrides
+│       └── config.yaml        # Defines apps for prod environment
+├── charts/
+│   ├── common/                # Library chart: shared workload scaffold
+│   └── <chart-name>/
+│       ├── Chart.yaml         # Declares the file://../common dependency
+│       ├── templates/         # One-line includes of common.* + app-specific extras
+│       ├── values.yaml        # Base values
+│       ├── values-non.yaml    # Non-prod overrides
+│       └── values-prd.yaml    # Prod overrides
+├── docs/                      # Promotion, cutover and tooling notes
+└── tools/                     # CI checks and promotion scripts
 ```
 
 ## How It Works
@@ -80,7 +84,7 @@ apps:
    scaffold (see `charts/common/README.md`)
 2. Add base `values.yaml` and per-environment `values-<env>.yaml` files
 3. Add an entry to each relevant `argocd/<env>/config.yaml`
-4. Commit and push to `main`
+4. Open a pull request; merging it to `main` deploys the app
 
 ## Adding a New Environment
 
@@ -110,7 +114,18 @@ The following must exist in the cluster before deploying (all managed by the pla
 - `vault` ClusterSecretStore (platform-managed, reads from Vault)
 - `k8s-secret-store` ClusterSecretStore (platform-managed, reads from `database` namespace)
 - cert-manager with `letsencrypt-prod` ClusterIssuer
-- nginx ingress controller
+- The shared `platform-gateway` (NGINX Gateway Fabric), which the charts' HTTPRoutes attach to
 - CNPG PostgreSQL clusters in the `database` namespace
 
 Secret stores are managed centrally by the platform - no per-tenant secret store setup is needed.
+
+## About jdwlabs
+
+jdwlabs is a self-hosted platform on a homelab Kubernetes cluster, built in the open across four repositories:
+
+- [infrastructure](https://github.com/jdwlabs/infrastructure) - Terraform and `talops`, which provision the machines and the Talos cluster
+- [platform](https://github.com/jdwlabs/platform) - The GitOps platform on that cluster: tenants, shared services and policy
+- **deployments** (this repository) - Helm charts and Argo CD configuration for the applications
+- [apps](https://github.com/jdwlabs/apps) - The applications themselves
+
+The licence allows noncommercial use only.
