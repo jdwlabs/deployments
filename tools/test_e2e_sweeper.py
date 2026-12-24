@@ -113,6 +113,17 @@ class SweeperTest(unittest.TestCase):
         with self.assertRaises(sweep.Refused):
             run(FakeApi([]), SWEEP_MIN_AGE_HOURS="1")
 
+    def test_refuses_unusable_settings_before_sending_anything(self):
+        for settings in (
+            {"SWEEP_MIN_AGE_HOURS": "a day"},
+            {"SWEEP_ADMIN_EMAIL": ""},
+            {"SWEEP_ADMIN_PASSWORD": ""},
+        ):
+            api = FakeApi([])
+            with self.assertRaises(sweep.Refused):
+                run(api, **settings)
+            self.assertEqual(api.calls, [])
+
     def test_a_failed_delete_fails_the_job(self):
         api = FakeApi([user(1, "e2e-old@example.com")], delete_status=500)
         self.assertEqual(run(api, SWEEP_DRY_RUN="false")[0], 1)

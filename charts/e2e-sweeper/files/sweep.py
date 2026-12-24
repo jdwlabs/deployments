@@ -144,13 +144,20 @@ def main(environ=os.environ, api=None, now=None, log=print):
     host = environ.get("SWEEP_API_HOST", "")
     if host not in ALLOWED_HOSTS:
         raise Refused(f"SWEEP_API_HOST {host!r} is not a non host")
-    hours = int(environ.get("SWEEP_MIN_AGE_HOURS", MIN_AGE_FLOOR_HOURS))
+    try:
+        hours = int(environ.get("SWEEP_MIN_AGE_HOURS", MIN_AGE_FLOOR_HOURS))
+    except ValueError:
+        raise Refused("SWEEP_MIN_AGE_HOURS must be a whole number") from None
     if hours < MIN_AGE_FLOOR_HOURS:
         raise Refused(f"SWEEP_MIN_AGE_HOURS must be at least {MIN_AGE_FLOOR_HOURS}")
+    email = environ.get("SWEEP_ADMIN_EMAIL")
+    password = environ.get("SWEEP_ADMIN_PASSWORD")
+    if not email or not password:
+        raise Refused("SWEEP_ADMIN_EMAIL and SWEEP_ADMIN_PASSWORD are required")
     failed = sweep(
         api or Api(host, environ.get("SWEEP_CONNECT_HOST") or host),
-        environ["SWEEP_ADMIN_EMAIL"],
-        environ["SWEEP_ADMIN_PASSWORD"],
+        email,
+        password,
         now=now or datetime.now(timezone.utc),
         min_age=timedelta(hours=hours),
         dry_run=environ.get("SWEEP_DRY_RUN", "true") != "false",
