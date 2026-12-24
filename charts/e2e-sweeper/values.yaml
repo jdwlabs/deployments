@@ -1,0 +1,32 @@
+# Off until an environment turns it on; see README.md for what that needs.
+enabled: false
+# Only "non" renders. There is no prd overlay, and the script refuses prd too.
+environment: ""
+
+# Anything but the boolean false only logs what would be deleted.
+dryRun: true
+minAgeHours: 24
+schedule: "17 3 * * *"
+
+# The public hostname is what the certificate and the token issuer name;
+# connectHost is where the pod actually dials.
+apiHost: ""
+connectHost: platform-gateway-nginx.nginx-gateway.svc
+
+image:
+  repository: python
+  tag: "3.13-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e"
+  pullPolicy: IfNotPresent
+
+resources:
+  requests:
+    cpu: 25m
+    memory: 64Mi
+  limits:
+    cpu: 200m
+    memory: 128Mi
+
+externalSecret:
+  storeName: vault
+  # Properties admin_username and admin_password of this Vault KV entry.
+  key: ""
