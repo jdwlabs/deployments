@@ -35,6 +35,8 @@ envs:
   # token it mints reads https://usersrole.non.jdwlabs.com:443. The Go
   # verifiers compare exactly; without the port they refuse every JVM token.
   PS_JWT_ISSUER_ORIGIN: https://usersrole.non.jdwlabs.com:443
+  # Non also serves frontends run on localhost; the built-in default refuses them.
+  PS_CORS_ALLOWED_ORIGIN_PATTERNS: "https://*.jdwlabs.com,http://localhost:[*],https://localhost:[*]"
 
 externalSecrets:
   - refreshInterval: 1m
