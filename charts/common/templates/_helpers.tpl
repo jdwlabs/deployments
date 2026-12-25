@@ -43,6 +43,16 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 
 {{/*
+Pod template labels. Nothing here may change with a release: prd renders the
+same chart as non, so a chart or app version on the pod would restart
+production on a release that leaves its pinned image alone.
+*/}}
+{{- define "common.podTemplateLabels" -}}
+{{ include "common.selectorLabels" . }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+{{- end }}
+
+{{/*
 Selector labels
 */}}
 {{- define "common.selectorLabels" -}}

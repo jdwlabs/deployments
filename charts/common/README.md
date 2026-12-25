@@ -22,6 +22,10 @@ Helper templates: `common.name`, `common.fullname`, `common.chart`, `common.labe
 `common.serviceAccountName`. Labels are computed from the *consuming* chart's `Chart.yaml`, so each app keeps its own
 `helm.sh/chart` and `app.kubernetes.io/version` labels.
 
+Those two labels are on the objects only, not on pods: pod labels (`common.podTemplateLabels`) must not change with a
+release, or every release restarts production while its image stays pinned. `tools/tests/test-prd-pod-template-stable.sh`
+enforces this for every prd pod template.
+
 ## Consuming the chart
 
 App `Chart.yaml`:
