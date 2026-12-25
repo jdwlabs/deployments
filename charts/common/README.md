@@ -53,7 +53,7 @@ carries scaffold shared by all apps.
 
 The library reads the same values every app chart already defines: `replicaCount`, `autoscaling`,
 `revisionHistoryLimit`, `image`, `imagePullSecrets`, `nameOverride`, `fullnameOverride`, `serviceAccount`,
-`podAnnotations`, `podLabels`, `deploymentAnnotations`, `podSecurityContext`, `securityContext`, `service`,
+`podAnnotations`, `podLabels`, `deploymentAnnotations`, `strategy`, `podSecurityContext`, `securityContext`, `service`,
 `ingress`, `resources`, `livenessProbe`, `readinessProbe`, `startupProbe`, `volumes`, `volumeMounts`,
 `nodeSelector`, `tolerations`, `affinity`, `envs`, `envSecrets`, `configChecksumTemplates`.
 
@@ -78,6 +78,7 @@ Notable semantics:
   another chart also answers on — the Gateway picks the more specific match, so neither chart has to reference the
   other. `backendRefs` stays chart-owned rather than per-rule: routing to another workload belongs in that
   workload's chart, where its Service name is a local fact instead of a string two charts must keep in agreement.
+- `strategy` — optional Deployment update strategy; unset, Kubernetes' default applies.
 - `service.targetPort` — optional; when unset the Service targets the named container port `http` (which the shared
   Deployment binds to `service.port`), so both forms hit the same port.
 - `envSecrets` — list of `{secretKey, secretName}` (plus `key`/`property` consumed by per-app ExternalSecret
