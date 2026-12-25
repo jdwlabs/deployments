@@ -25,7 +25,7 @@ deploy is coupled to any step.
 | Go issuer origin equals what the JVM stamps (`https://usersrole.<env>.jdwlabs.com:443`) | done (#259) | done (#260) |
 | Tenant appset uses ServerSideDiff with no HTTPRoute ignores, so `matches` reach the cluster | done (platform #464) | done |
 | App has `prune: true`, so reverting `ingress` deletes the route | yes | yes |
-| The running Go image sends the JVM's `Cache-Control: no-store`, HSTS and `X-XSS-Protection` headers (apps #306), checked on the service before its route merges | not required | **open** |
+| The running Go image sends the JVM's `Cache-Control: no-store`, HSTS and `X-XSS-Protection` headers (apps #306), checked on the service before its route merges | not required | done (0.0.16) |
 
 Why the issuer origin has `:443`: the JVM builds `iss` and `aud` from the
 forwarded request URL, and the gateway sets `X-Forwarded-Port`, so every token
@@ -108,7 +108,8 @@ Known, accepted differences (JVM → Go):
   nothing and says so.
 - Go takes roles from the token; the JVM reads them again on every request. A
   user whose `ADMIN` role is revoked keeps admin access to profiles until the
-  token expires, up to two hours.
+  token expires, up to two hours. The reverse holds too: a user newly granted
+  `ADMIN` gets 403 from Go until they sign in again.
 - The JVM looks the user up by email on every request, so a user who is deleted
   or changes their email gets 401 at once. Go accepts their token until it
   expires, up to two hours, a deleted admin's included.
@@ -118,6 +119,8 @@ Known, accepted differences (JVM → Go):
 - Go caps the whole upload request at 2 MiB; the JVM caps the file at 2 MB
   inside a 4 MB request. An icon just under 2 MiB passes the UI's check and Go
   answers 400.
+- The JVM before 1.3.11 accepts requests from any website. Go accepts only
+  `https://*.jdwlabs.com`, which covers every prd frontend.
 
 A Go route with `maxBodySize` set also renders a `ClientSettingsPolicy`. The
 gateway applies the body limit of the route that matched, so without it an icon
@@ -144,7 +147,9 @@ on `https://container.prd.jdwlabs.com` with the browser's network tab open.
 Sign in fresh, then:
 
 1. Open the account menu and choose **Profile**. The form shows the stored
-   names and the same birthdate as before the merge. Note it before merging.
+   names. Note the birthdate before merging. In a US timezone it now shows one
+   day later, the true date, because the old form displayed the day before.
+   Anywhere at or ahead of UTC it is unchanged.
 2. Change the middle name, submit, reload, then change it back.
 3. On the account page it returns to (`/users/user/<id>`), add an address, edit
    it, delete it.
@@ -190,7 +195,8 @@ The moved path has no JVM fallback and normally one Go replica. A crashed or
 unready pod means 502 or 503 from the gateway, which the service's own logs and
 counters never see. `/actuator/health` does not check the database, so the pod
 stays ready while every request answers 500. No alert fires on 5xx from this
-service. Through the soak, watch pod restarts and readiness, the 5xx query
+service. The general Kubernetes alerts do report a crashed or unready pod, but
+only after about 15 minutes. Through the soak, watch pod restarts and readiness, the 5xx query
 above, and the unauthenticated `GET /api/profiles` (401 when the pod answers).
 A valid signed-in request is the only one of these that exercises the database.
 
@@ -210,7 +216,8 @@ next step. Abort (roll back) on any of:
 - the Go route or its `ClientSettingsPolicy` not accepted five minutes after
   the merge, or a moved path answering 502, 503 or a gateway 404
 - in a browser: a CORS error, a 400 or 413 on an icon under 1.9 MB, or a
-  birthdate that differs from before the step
+  birthdate that changed in any way other than the one day later that US
+  timezones expect (signed-in check, step 1)
 
 A `did not verify` line whose error is token expiry means sign in again; an
 issuer, audience or signature error is an abort.
