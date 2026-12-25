@@ -4,7 +4,7 @@
 [![Release](https://github.com/jdwlabs/deployments/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/jdwlabs/deployments/actions/workflows/release.yml)
 [![License](https://img.shields.io/badge/License-PolyForm%20NonCommercial%201.0-blue)](https://polyformproject.org/licenses/noncommercial/1.0.0/)
 
-Helm charts and Argo CD configuration that deploy the [jdwlabs apps](https://github.com/jdwlabs/apps): merging to `main` rolls out to non-production, and production image versions change only through reviewed promotion pull requests.
+Helm charts and Argo CD configuration that deploy the [jdwlabs apps](https://github.com/jdwlabs/apps): Argo CD syncs non-production and production from `main`, and production image versions change only through reviewed promotion pull requests.
 
 The platform's `jdwlabs-deployments` ApplicationSet reads this repository and deploys each app into a namespace that the
 `jdwlabs` tenant owns.
