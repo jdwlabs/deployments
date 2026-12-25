@@ -76,6 +76,11 @@ jobs:
       - name: Version route tests
         run: bash tools/tests/test-version-routes.sh
 
+      - name: Production pod template stability test
+        run: |
+          shellcheck -x tools/tests/test-prd-pod-template-stable.sh
+          bash tools/tests/test-prd-pod-template-stable.sh
+
   image-pin-check:
     runs-on: ubuntu-latest
     steps:

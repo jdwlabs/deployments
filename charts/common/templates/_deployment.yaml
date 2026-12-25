@@ -53,7 +53,7 @@ spec:
         {{- end }}
       {{- end }}
       labels:
-        {{- include "common.labels" . | nindent 8 }}
+        {{- include "common.podTemplateLabels" . | nindent 8 }}
         {{- with .Values.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
