@@ -7,9 +7,9 @@
 # what is not named here stays.
 #
 # The admin profile list reads every icon on the page into memory, 100 profiles
-# by default at up to 2 MB each. Against a fake store, 15 full-size icons peaked
-# at 152 MiB and 20 at 248 MiB, over the base limit of 192Mi. This covers about
-# twice that. A page of 100 full-size icons would still not fit.
+# by default at up to 2 MB each. Against a real Postgres, 15 full-size icons
+# peaked at about 240 MiB, over the base limit of 192Mi, 20 at up to 444 MiB and
+# 30 at up to 489 MiB; 40 were killed at this limit.
 resources:
   requests:
     cpu: "50m"

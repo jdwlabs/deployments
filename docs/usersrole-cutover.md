@@ -147,9 +147,9 @@ on `https://container.prd.jdwlabs.com` with the browser's network tab open.
 Sign in fresh, then:
 
 1. Open the account menu and choose **Profile**. The form shows the stored
-   names. Note the birthdate before merging. In a US timezone it now shows one
-   day later, the true date, because the old form displayed the day before.
-   Anywhere at or ahead of UTC it is unchanged.
+   names. Note the birthdate before merging. In a timezone behind UTC, all of the
+   US included, it now shows one day later, the true date, because the old form
+   displayed the day before. Anywhere else it is unchanged.
 2. Change the middle name, submit, reload, then change it back.
 3. On the account page it returns to (`/users/user/<id>`), add an address, edit
    it, delete it.
@@ -157,7 +157,9 @@ Sign in fresh, then:
    an icon between 1 MB and 1.9 MB, reload and see it shown, then delete it or
    upload the original again.
 5. Open `/users/profiles`. Admins see the grid with birthdates; sorting and the
-   date filter on that column work. Others are refused, as before.
+   date filter on that column work. The dates lose their time part
+   (`1990-01-02T00:00:00.000Z` becomes `1990-01-02`) but name the same day.
+   Others are refused, as before.
 
 With no profile yet, step 1 shows the add form instead: create one, run the
 rest, then delete it from the account page.
@@ -216,8 +218,9 @@ next step. Abort (roll back) on any of:
 - the Go route or its `ClientSettingsPolicy` not accepted five minutes after
   the merge, or a moved path answering 502, 503 or a gateway 404
 - in a browser: a CORS error, a 400 or 413 on an icon under 1.9 MB, or a
-  birthdate that changed in any way other than the one day later that US
-  timezones expect (signed-in check, step 1)
+  birthdate that names a different day than expected: in the profile form, other
+  than one day later behind UTC (signed-in check, step 1); in the admin grid,
+  any other day (step 5)
 
 A `did not verify` line whose error is token expiry means sign in again; an
 issuer, audience or signature error is an abort.
