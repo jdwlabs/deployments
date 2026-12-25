@@ -3,11 +3,18 @@
 # 80-160%. prd already scaled out once with only probe and scrape requests
 # arriving, and non held one replica at 50m. prd cadvisor puts this pod at
 # 0.12m median and 0.49m p99 over 7 days, so at 50m the floor reads 2% and
-# scaling waits for load that holds near 40m. Only the request moves; the map
-# merges with the base, so memory and limits stay.
+# scaling waits for load that holds near 40m. The map merges with the base, so
+# what is not named here stays.
+#
+# The admin profile list reads every icon on the page into memory, 100 profiles
+# by default at up to 2 MB each. Against a fake store, 15 full-size icons peaked
+# at 152 MiB and 20 at 248 MiB, over the base limit of 192Mi. This covers about
+# twice that. A page of 100 full-size icons would still not fit.
 resources:
   requests:
     cpu: "50m"
+  limits:
+    memory: "512Mi"
 
 image:
   # Pinned by index digest, the convention every prd overlay here follows: a
