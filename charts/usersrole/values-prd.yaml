@@ -7,7 +7,9 @@ resources:
     # which the 2Gi limit absorbs. The startupProbe is what makes this safe: an
     # earlier trim without one let liveness kill pods mid-boot.
     memory: "512Mi"
-    cpu: "500m"
+    # Two replicas plus the surge pod must fit the namespace's 2-CPU request
+    # quota; at 500m the surge pod is refused and the rollout never finishes.
+    cpu: "400m"
   limits:
     memory: "2Gi"
     cpu: "1"
