@@ -3,7 +3,7 @@ name: profile-service
 description: A Helm chart for the Go profile service serving the profiles, addresses and icons operations
 type: application
 version: 0.3.1
-appVersion: "0.0.16"
+appVersion: "0.0.17"
 dependencies:
   - name: common
     version: 0.6.0
