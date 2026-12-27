@@ -121,7 +121,7 @@ Secret stores are managed centrally by the platform - no per-tenant secret store
 
 ## About jdwlabs
 
-jdwlabs is a self-hosted platform on a homelab Kubernetes cluster, built in the open across four repositories:
+jdwlabs is a self-hosted platform on a self-hosted Kubernetes cluster, built in the open across four repositories:
 
 - [infrastructure](https://github.com/jdwlabs/infrastructure) - Terraform and `talops`, which provision the machines and the Talos cluster
 - [platform](https://github.com/jdwlabs/platform) - The GitOps platform on that cluster: tenants, shared services and policy
