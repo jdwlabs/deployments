@@ -16,7 +16,9 @@ is that the resulting distance is invisible. It was found once by reading
 container versions behind for four days.
 
 Scope — every non-library chart under charts/ is graded, and a chart that
-yields no answer is a failure rather than a silent pass:
+yields no answer is a failure rather than a silent pass. The one exception is a
+chart that no app in argocd/prd/config.yaml deploys and that has no
+values-prd.yaml: it is listed as not in prd and not graded.
 
   * `Chart.yaml` `appVersion` is the latest release delivered to non, and the
     only local record of what the apps pipeline last published. Comparing
@@ -83,6 +85,7 @@ from pathlib import Path
 import yaml
 
 HOLDS_RELPATH = "tools/prd-drift-holds.yaml"
+PRD_APPS_RELPATH = "argocd/prd/config.yaml"
 
 # Exit codes. 0 and 1 are the verdicts — prd is level, or prd is behind. 2 says
 # no verdict was reached at all, so a caller never has to read "the check
@@ -151,6 +154,7 @@ class Report:
     ahead: list[Chart] = field(default_factory=list)
     held: list[tuple[Chart, str]] = field(default_factory=list)
     unreadable: list[Chart] = field(default_factory=list)
+    not_in_prd: list[Chart] = field(default_factory=list)
     stale_holds: list[tuple[str, str]] = field(default_factory=list)
 
     @property
@@ -262,6 +266,11 @@ def load_holds(holds_file: Path) -> dict[tuple[str, str], str]:
     return holds
 
 
+def prd_deployed_charts(repo_root: Path) -> set[str]:
+    apps = load_yaml(repo_root / PRD_APPS_RELPATH).get("apps") or []
+    return {Path(app["chartPath"]).name for app in apps if app.get("chartPath")}
+
+
 def grade(chart_dir: Path) -> Chart:
     """Classify one chart from its two files alone, leaving age and holds to the
     caller. `problem` set means the pair could not be compared at all."""
@@ -301,8 +310,14 @@ def check(repo_root: Path, history_reader=git_appversion_history) -> Report:
     max_age_hours = float(os.environ.get("PRD_DRIFT_MAX_AGE_HOURS") or DEFAULT_MAX_AGE_HOURS)
     report = Report(max_age_hours=max_age_hours)
     consumed = set()
+    deployed = prd_deployed_charts(repo_root)
 
     for chart_dir in discover_app_charts(repo_root / "charts"):
+        # An empty set means the app list could not be read, so nothing is excused.
+        if deployed and chart_dir.name not in deployed and not (chart_dir / "values-prd.yaml").exists():
+            report.not_in_prd.append(Chart(name=chart_dir.name))
+            continue
+
         chart = grade(chart_dir)
         if chart.problem:
             report.unreadable.append(chart)
@@ -358,7 +373,7 @@ def render(report: Report, full: bool = False) -> str:
         f"prd drift: {report.graded} charts graded, {len(report.level)} level, "
         f"{len(report.drifted)} drifted, {len(report.settling)} settling, "
         f"{len(report.held)} held, {len(report.ahead)} ahead, "
-        f"{len(report.unreadable)} unreadable "
+        f"{len(report.unreadable)} unreadable, {len(report.not_in_prd)} not in prd "
         f"(threshold {report.max_age_hours:g}h)\n"
     ]
 
@@ -384,6 +399,11 @@ def render(report: Report, full: bool = False) -> str:
         out.append("UNREADABLE — the two versions could not be compared:")
         for chart in report.unreadable:
             out.append(f"  charts/{chart.name}\n    {chart.problem}")
+        out.append("")
+
+    if report.not_in_prd:
+        out.append(f"Not in prd — no app in {PRD_APPS_RELPATH} deploys these, so they are not graded:")
+        out.extend(f"  charts/{chart.name}" for chart in report.not_in_prd)
         out.append("")
 
     if report.stale_holds:
@@ -443,6 +463,7 @@ def as_json(report: Report) -> str:
         *(entry(c, "ahead") for c in report.ahead),
         *(entry(c, "held", reason) for c, reason in report.held),
         *(entry(c, "unreadable") for c in report.unreadable),
+        *(entry(c, "not-in-prd") for c in report.not_in_prd),
     ]
     return json.dumps(
         {
@@ -456,6 +477,7 @@ def as_json(report: Report) -> str:
                 "ahead": len(report.ahead),
                 "held": len(report.held),
                 "unreadable": len(report.unreadable),
+                "notInPrd": len(report.not_in_prd),
                 "staleHolds": len(report.stale_holds),
             },
             "charts": sorted(charts, key=lambda c: c["chart"]),
