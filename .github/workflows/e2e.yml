@@ -61,7 +61,7 @@ jobs:
     env:
       # Pinned by index digest: the check that decides promotion must not
       # change under a republished tag.
-      E2E_IMAGE: ghcr.io/jdwlabs/platform-e2e-api:0.0.10@sha256:cd225f340b0719fbcd05ad4b1c09bb67892649666b59e349ccf73d4a49aa9a8f
+      E2E_IMAGE: ghcr.io/jdwlabs/platform-e2e-api:0.0.11@sha256:06ac4d5ab5f192b55544807800eb858228ee008bd417a658411300f6c05ea785
       CANARY: ${{ inputs.canary || 'none' }}
     steps:
       - name: Checkout
