@@ -232,6 +232,9 @@ jobs:
       # Nothing is mounted or uploaded: the reports and failure screenshots name
       # the test accounts and show the pages, so they go with the container.
       - name: Run ui-live against non
+        # A hang must fail this step: running into the job limit cancels the
+        # run, which continue-on-error does not forgive.
+        timeout-minutes: 10
         env:
           E2E_USER_EMAIL: ${{ secrets.E2E_USER_EMAIL }}
           E2E_USER_PASSWORD: ${{ inputs.canary == 'credentials' && 'canary-wrong-password' || secrets.E2E_USER_PASSWORD }}
