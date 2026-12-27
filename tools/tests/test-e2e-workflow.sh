@@ -124,5 +124,26 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 if grep -q 'a&b\|p&w' "$WORK_DIR/scan.out"; then no "scan: seeded values stay out of the log" "found in output"; else ok "scan: seeded values stay out of the log"; fi
 
+# The browser job runs beside the gate and must not decide promotion yet.
+assert_eq "ui-live cannot fail the run" "$(yq '.jobs["ui-live"].continue-on-error' "$E2E")" "true"
+assert_eq "api-gate can fail the run" "$(yq '.jobs["api-gate"] | has("continue-on-error")' "$E2E")" "false"
+ui_image=$(yq '.jobs["ui-live"].env.E2E_IMAGE' "$E2E")
+if [[ "$ui_image" =~ ^ghcr\.io/jdwlabs/platform-e2e-ui:[0-9A-Za-z._-]+@sha256:[0-9a-f]{64}$ ]]; then
+  ok "the browser image is pinned by digest"
+else
+  no "the browser image is pinned by digest" "got '$ui_image'"
+fi
+assert_eq "ui-live uploads nothing" \
+  "$(yq '[.jobs["ui-live"].steps[] | select((.uses // "") | test("upload|cache"))] | length' "$E2E")" "0"
+assert_eq "ui-live keeps reports inside the container" \
+  "$(yq '.jobs["ui-live"].steps[] | select((.run // "") | test("docker run")) | .run | test(" -v | --volume|--mount|--trace")' "$E2E")" "false"
+assert_eq "ui-live has a timeout" "$(yq '.jobs["ui-live"].timeout-minutes' "$E2E")" "30"
+assert_eq "ui-live can only read contents" "$(yq -o=json -I=0 '.jobs["ui-live"].permissions' "$E2E")" '{"contents":"read"}'
+assert_eq "ui-live waits for the same versions as the gate" \
+  "$(yq '.jobs["ui-live"].steps[] | select(.name == "Wait for non to serve them") | .run' "$E2E")" \
+  "$(yq '.jobs["api-gate"].steps[] | select(.name == "Wait for non to serve them") | .run' "$E2E")"
+assert_eq "the two jobs register users under different run ids" \
+  "$(yq '[.jobs[].steps[].env.E2E_RUN_ID | select(. != null)] | unique | length' "$E2E")" "2"
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

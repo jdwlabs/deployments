@@ -32,6 +32,13 @@ with releases whose chart content did not change.
    from the digest-pinned `platform-e2e-api` image against public non. It
    runs on `main`; a dispatch with `-f canary=version` or
    `-f canary=credentials` forces a failure to prove the gate can go red.
+   A second job, `ui-live`, waits for the same versions and then runs the
+   browser suite from the digest-pinned `platform-e2e-ui` image. It is
+   informative: `continue-on-error` keeps a red browser run from holding a
+   promotion, so read the job itself, not the run's colour. It uploads nothing.
+   Make it blocking by removing that line, once it has stayed green across
+   real releases. The wait covers the services only, because the frontends
+   report no version.
 3. On E2E **success** of a run on `main`, `Promote PRD` runs (it also
    supports direct `workflow_dispatch`, the only path for a chart that is not
    on the allowlist):
