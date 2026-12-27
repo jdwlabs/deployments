@@ -1,5 +1,5 @@
 image:
-  tag: "1.0.35@sha256:f00ca2ae91ec4c15e7d292ec6a4bf19a512f5820003b8c6b757674f2b1dc7707"
+  tag: "1.0.36@sha256:8425c464e9e1e793713910c8c1c1c1f77b5d3d6a690b8bea4f7bddd6c8956170"
 
 resources:
   requests:
