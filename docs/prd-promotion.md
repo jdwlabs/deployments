@@ -34,8 +34,10 @@ with releases whose chart content did not change.
    `-f canary=credentials` forces a failure to prove the gate can go red.
    A second job, `ui-live`, waits for the same versions and then runs the
    browser suite from the digest-pinned `platform-e2e-ui` image. It is
-   informative: `continue-on-error` keeps a red browser run from holding a
-   promotion, so read the job itself, not the run's colour. It uploads nothing.
+   informative: `continue-on-error` keeps a red browser run from failing the
+   run, so read the job itself, not the run's colour. Promotion still waits for
+   the job to finish, and cancelling the run cancels promotion too. It uploads
+   nothing.
    Make it blocking by removing that line, once it has stayed green across
    real releases. The wait covers the services only, because the frontends
    report no version.

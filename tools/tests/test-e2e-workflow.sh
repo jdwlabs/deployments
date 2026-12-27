@@ -138,6 +138,8 @@ assert_eq "ui-live uploads nothing" \
 assert_eq "ui-live keeps reports inside the container" \
   "$(yq '.jobs["ui-live"].steps[] | select((.run // "") | test("docker run")) | .run | test(" -v | --volume|--mount|--trace")' "$E2E")" "false"
 assert_eq "ui-live has a timeout" "$(yq '.jobs["ui-live"].timeout-minutes' "$E2E")" "30"
+assert_eq "a hanging browser run fails its step before the job limit" \
+  "$(yq -o=json -I=0 '[.jobs["ui-live"].steps[] | select(has("timeout-minutes")) | .timeout-minutes]' "$E2E")" "[16,10]"
 assert_eq "ui-live can only read contents" "$(yq -o=json -I=0 '.jobs["ui-live"].permissions' "$E2E")" '{"contents":"read"}'
 assert_eq "ui-live waits for the same versions as the gate" \
   "$(yq '.jobs["ui-live"].steps[] | select(.name == "Wait for non to serve them") | .run' "$E2E")" \
