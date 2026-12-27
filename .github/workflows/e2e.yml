@@ -18,8 +18,8 @@ name: E2E
 #
 # The canary input exists to prove the gate can go red on non without
 # touching prd: "version" waits for a build non never serves, "credentials"
-# logs the seeded user in with a wrong password. Both must fail, and a failed
-# run never fires a promotion.
+# logs the seeded user in with a wrong password. Both must fail both jobs, and
+# a failed api-gate never fires a promotion.
 on:
   repository_dispatch:
     types:
@@ -186,3 +186,63 @@ jobs:
           path: ${{ runner.temp }}/e2e-report/junit.xml
           retention-days: 14
           if-no-files-found: ignore
+
+  ui-live:
+    # Informative until its record on real releases is known: the frontends
+    # report no version, so a run can meet a rollout still in progress. Remove
+    # this line to make a red browser run hold promotion.
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    # 15 minutes of version wait, the browser image pull and a short suite.
+    timeout-minutes: 30
+    environment: non
+    permissions:
+      contents: read
+    env:
+      E2E_IMAGE: ghcr.io/jdwlabs/platform-e2e-ui:0.0.10@sha256:802dfcc1d6d2c25579532b649ec8a783ea10f1bd734bdfb45f46843a007a621b
+      CANARY: ${{ inputs.canary || 'none' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Require the seeded account secrets
+        env:
+          E2E_USER_EMAIL: ${{ secrets.E2E_USER_EMAIL }}
+          E2E_USER_PASSWORD: ${{ secrets.E2E_USER_PASSWORD }}
+          E2E_ADMIN_EMAIL: ${{ secrets.E2E_ADMIN_EMAIL }}
+          E2E_ADMIN_PASSWORD: ${{ secrets.E2E_ADMIN_PASSWORD }}
+        run: bash tools/require-env.sh E2E_USER_EMAIL E2E_USER_PASSWORD E2E_ADMIN_EMAIL E2E_ADMIN_PASSWORD
+
+      - name: Resolve the versions non should serve
+        run: |
+          bash tools/e2e-expected-versions.sh .github/e2e-version-targets non > "$RUNNER_TEMP/expected.txt"
+          if [ "$CANARY" = "version" ]; then
+            sed -i 's/$/-canary-never-served/' "$RUNNER_TEMP/expected.txt"
+          fi
+          cat "$RUNNER_TEMP/expected.txt"
+
+      - name: Wait for non to serve them
+        timeout-minutes: 16
+        env:
+          WAIT_TIMEOUT_SECONDS: ${{ inputs.canary == 'version' && '120' || '900' }}
+        run: bash tools/wait-for-versions.sh "$RUNNER_TEMP/expected.txt"
+
+      # Nothing is mounted or uploaded: the reports and failure screenshots name
+      # the test accounts and show the pages, so they go with the container.
+      - name: Run ui-live against non
+        env:
+          E2E_USER_EMAIL: ${{ secrets.E2E_USER_EMAIL }}
+          E2E_USER_PASSWORD: ${{ inputs.canary == 'credentials' && 'canary-wrong-password' || secrets.E2E_USER_PASSWORD }}
+          E2E_ADMIN_EMAIL: ${{ secrets.E2E_ADMIN_EMAIL }}
+          E2E_ADMIN_PASSWORD: ${{ secrets.E2E_ADMIN_PASSWORD }}
+          # Distinct from api-gate's id: both jobs register users at once.
+          E2E_RUN_ID: gh-${{ github.run_id }}-${{ github.run_attempt }}-ui
+        run: |
+          docker run --rm --ipc=host \
+            -e E2E_PROFILE=non-public \
+            -e E2E_RUN_ID \
+            -e E2E_USER_EMAIL -e E2E_USER_PASSWORD \
+            -e E2E_ADMIN_EMAIL -e E2E_ADMIN_PASSWORD \
+            "$E2E_IMAGE"
