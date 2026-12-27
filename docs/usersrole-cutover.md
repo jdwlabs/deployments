@@ -26,7 +26,7 @@ deploy is coupled to any step.
 | Tenant appset uses ServerSideDiff with no HTTPRoute ignores, so `matches` reach the cluster | done (platform #464) | done |
 | App has `prune: true`, so reverting `ingress` deletes the route | yes | yes |
 | The running Go image sends the JVM's `Cache-Control: no-store`, HSTS and `X-XSS-Protection` headers (apps #306), checked on the service before its route merges | not required | done (0.0.16) |
-| Before step 2: the running identity-service checks the current password on account updates | required | required |
+| Before step 2: the running identity-service checks the current password on account updates | step 2 already live; the check arrives with its release | required |
 
 Why the issuer origin has `:443`: the JVM builds `iss` and `aud` from the
 forwarded request URL, and the gateway sets `X-Forwarded-Port`, so every token
