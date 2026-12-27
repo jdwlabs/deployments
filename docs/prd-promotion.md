@@ -198,6 +198,7 @@ What it grades, and how each outcome should be read:
 | drifted | behind for longer than the threshold — a release that never landed | fail |
 | ahead | prd runs a version never released to non, so it was not promoted from here | fail |
 | unreadable | no `values-prd.yaml`, no `appVersion`, or a tag with no version in it | fail |
+| not in prd | no app in `argocd/prd/config.yaml` deploys the chart and it has no `values-prd.yaml`; listed, not graded | pass |
 
 Age is the finding, not the difference. Every chart is behind for a while after
 each release, so a check reporting mere inequality would be red permanently and

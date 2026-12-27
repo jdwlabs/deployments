@@ -71,6 +71,13 @@ class RepoFixture:
         )
         return self
 
+    def prd_apps(self, *charts: str) -> "RepoFixture":
+        config = self.root / "argocd" / "prd" / "config.yaml"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        entries = "".join(f"  - name: {c}-prd\n    chartPath: charts/{c}\n" for c in charts)
+        config.write_text(f"apps:\n{entries}" if charts else "apps: []\n", encoding="utf-8")
+        return self
+
     def check(self) -> cpd.Report:
         return cpd.check(self.root, history_reader=lambda _root, name: self.histories.get(name, []))
 
@@ -183,6 +190,45 @@ class CheckPrdDriftTest(unittest.TestCase):
         report = self.repo.check()  # previously: contributed nothing, exit 0
         self.assertEqual(["app"], self.repo.names(report.unreadable))
         self.assertFalse(report.ok)
+
+    # --- charts production does not deploy -------------------------------
+
+    def test_chart_prd_does_not_deploy_is_named_and_does_not_fail(self):
+        self.repo.chart("app", "1.0.0").pin("app", "1.0.0" + DIGEST)
+        self.repo.chart("sweeper", "3.13").prd_apps("app")
+        report = self.repo.check()
+        self.assertEqual(["sweeper"], self.repo.names(report.not_in_prd))
+        self.assertEqual([], report.unreadable)
+        self.assertEqual(1, report.graded)
+        self.assertTrue(report.ok, cpd.render(report))
+        rendered = cpd.render(report)
+        self.assertIn("1 not in prd", rendered)
+        self.assertIn("charts/sweeper", rendered)
+        payload = json.loads(cpd.as_json(report))
+        self.assertEqual(1, payload["counts"]["notInPrd"])
+        self.assertEqual("not-in-prd", payload["charts"][1]["state"])
+
+    def test_deployed_chart_that_lost_its_prd_overlay_is_unreadable(self):
+        self.repo.chart("app", "1.0.0").prd_apps("app")
+        report = self.repo.check()
+        self.assertEqual(["app"], self.repo.names(report.unreadable))
+        self.assertFalse(report.ok)
+
+    def test_deployed_chart_with_unreadable_versions_still_fails(self):
+        self.repo.chart("app", None).pin("app", "1.0.0" + DIGEST).prd_apps("app")
+        report = self.repo.check()
+        self.assertEqual(["app"], self.repo.names(report.unreadable))
+        self.assertFalse(report.ok)
+
+    def test_a_prd_app_list_naming_nothing_excuses_no_chart(self):
+        self.repo.chart("app", "1.0.0").prd_apps()
+        report = self.repo.check()
+        self.assertEqual(["app"], self.repo.names(report.unreadable))
+
+    def test_chart_with_a_prd_overlay_is_graded_even_if_not_listed(self):
+        self.repo.chart("app", "1.0.3").pin("app", "1.0.0" + DIGEST).prd_apps("other")
+        report = self.repo.check()
+        self.assertEqual(["app"], self.repo.names(report.drifted))
 
     def test_chart_without_an_appversion_is_unreadable(self):
         self.repo.chart("app", None).pin("app", "1.0.0" + DIGEST)
