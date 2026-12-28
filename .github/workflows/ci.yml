@@ -101,7 +101,7 @@ jobs:
         run: |
           status=0
           while read -r canonical local; do
-            curl -fsSL "https://raw.githubusercontent.com/jdwlabs/.github/${CANONICAL_REF}/${canonical}" -o canonical.tmp
+            curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors "https://raw.githubusercontent.com/jdwlabs/.github/${CANONICAL_REF}/${canonical}" -o canonical.tmp
             if ! git diff --no-index --exit-code canonical.tmp "$local"; then
               echo "::error file=$local::$local differs from jdwlabs/.github@${CANONICAL_REF}:$canonical — re-vendor it (or bump CANONICAL_REF)"
               status=1
