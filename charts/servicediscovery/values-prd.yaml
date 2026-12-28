@@ -4,7 +4,7 @@ image:
   # while nodes still held the first build under `IfNotPresent`, so pods served a
   # binary predating the /api/remotes endpoint the container shell calls. The
   # digest makes the pull deterministic regardless of what the tag now points at.
-  tag: "1.2.27@sha256:d0117d22b5dc8eadb6216568877e2ad438bac3a5582c6b55789ca39b48b45621"
+  tag: "1.2.28@sha256:6500147df52fc00ef87bb1c015e975284607e46ffd4ccafbcfad0ca881e98b30"
 
 ingress:
   hosts:
