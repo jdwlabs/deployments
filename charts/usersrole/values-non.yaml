@@ -38,6 +38,9 @@ envs:
   UR_CORS_ALLOWED_ORIGIN_PATTERNS: "https://*.jdwlabs.com,http://localhost:[*],https://localhost:[*]"
   # Closed by default; the live test suite registers its own accounts here.
   UR_PUBLIC_SIGN_UP_ENABLED: "true"
+  # The default only counts repeated wrong passwords. Images without the limit
+  # ignore this.
+  UR_SIGN_IN_LIMIT_MODE: enforce
 
 envSecrets:
   - secretKey: UR_PG_USERNAME

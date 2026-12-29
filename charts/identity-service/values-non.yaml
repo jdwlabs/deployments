@@ -40,6 +40,9 @@ envs:
   ID_CORS_ALLOWED_ORIGIN_PATTERNS: "https://*.jdwlabs.com,http://localhost:[*],https://localhost:[*]"
   # Closed by default; matches usersrole, which serves /auth here today.
   ID_PUBLIC_SIGN_UP_ENABLED: "true"
+  # The default only counts repeated wrong passwords. Images without the limit
+  # ignore this.
+  ID_SIGN_IN_LIMIT_MODE: enforce
 
 externalSecrets:
   - refreshInterval: 1m
