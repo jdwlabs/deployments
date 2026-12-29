@@ -416,31 +416,29 @@ proposals are separate pull requests: when several module-federation charts
 (`container`, `authui`, `rolesui`, `usersui`) are proposed at once, review and
 merge them together. To disable a chart, delete its line.
 
-## Why the release App keeps a pull-request-scoped bypass
+## Why the release App has no bypass on the review gate
 
 The release App reaches `main` only through a pull request it opens and merges.
-Its ruleset bypass is `pull_request`, not `always`: it cannot push to `main`
-directly.
+On the Baseline and Production Gates rulesets it has a bypass scoped to
+`pull_request`, not `always`: it cannot push to `main` directly.
 
-**A `pull_request` bypass does not let the App merge past an unmet requirement.**
-This paragraph previously claimed the opposite — that the bypass let it "merge a
-pull request that has no human approval". That was inferred from the bypass
-name, never tested, and it is wrong. Both merge paths were tried against the
-live rulesets with real App credentials and both were refused:
+It has none on the PRD Promotion Review Gate, the ruleset that asks for a code
+owner's review of `charts/*/values-prd.yaml`. The App opens those promotion pull
+requests, so it must not also be exempt from their review.
+
+Whether a `pull_request` bypass lets an App merge past an unmet requirement was
+tried only through the `gh` client, before the approval count was removed:
 
 | Attempt | Result |
 | --- | --- |
 | `gh pr merge --auto` | armed, then sat indefinitely; five pull requests, none merged |
 | `gh pr merge --rebase` (explicit) | `the base branch policy prohibits the merge`, 12 attempts across 4 charts |
 
-Every one had already passed all ten checks. The bypass applies to rules the
-ruleset evaluates for the actor, not to the branch-policy readiness calculation
-that gates the merge itself — so an unsatisfiable approval requirement blocked
-the App exactly as it blocked everyone else. Read a bypass as "exempt from these
-rules", never as "may merge regardless".
+That refusal is the client's own message, not an answer from the merge API, so
+it does not prove that GitHub would refuse. Treat a bypass as able to merge.
 
-Because that assumption did not hold, the requirement was removed rather than
-the bypass widened:
+Those merges were blocked either way, so the approval requirement was removed
+rather than the bypass widened:
 
 - `required_approving_review_count` is `0` on all three rulesets covering
   `main`. It was never satisfiable — GitHub forbids approving your own pull
@@ -465,9 +463,9 @@ A path-scoped bypass is still not available: bypass actors are scoped to the
 ruleset, and a bypass actor skips rules, so a file-path rule could never
 constrain the App. Path scoping comes from `CODEOWNERS`, as above.
 
-With the approval requirement gone, the App's bypass may no longer be load
-bearing at all — worth removing so it is held to the same nine checks as
-everyone else, but that should be changed and observed on its own.
+With the approval requirement gone, the App's bypass on the other two rulesets
+may no longer be load bearing either. Removing it there should be changed and
+observed on its own.
 
 Merged commits on `main` are unsigned despite `required_signatures`, because
 rebase-merge re-creates commits and discards the signature GitHub applies to the
