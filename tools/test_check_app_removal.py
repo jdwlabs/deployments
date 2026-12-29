@@ -113,6 +113,10 @@ class Changes(RepoCase):
     def test_invalid_yaml(self):
         self.assert_fails({NON: "apps: [\n"}, "not valid YAML")
 
+    def test_yaml_that_crashes_the_parser(self):
+        for text in ("apps: !!bool maybe\n", "apps: !!timestamp foo\n"):
+            self.assert_fails({NON: text}, "argocd/non/config.yaml: not valid YAML")
+
     def test_additions_reordering_and_changed_values(self):
         self.assert_passes({
             NON: apps(entry("b-non", wave="9"), entry("a-non"), entry("c-non")),

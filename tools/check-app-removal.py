@@ -84,7 +84,7 @@ def parse_file(path, text):
     env = CONFIG.fullmatch(path).group(1)
     try:
         document = yaml.safe_load(text)
-    except (yaml.YAMLError, ValueError):
+    except Exception:  # bad tags raise KeyError, AttributeError and others
         return {}, [f"{clean(path)}: not valid YAML"]
     entries = document.get("apps") if isinstance(document, dict) else None
     if not isinstance(entries, list):
