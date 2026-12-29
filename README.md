@@ -64,7 +64,7 @@ apps:
   - name: <app-name>                # Unique name for the application
     namespace: <tenant>-<ns>        # Must be a namespace the tenant owns
     chartPath: charts/<chart-name>  # Path to chart in the deployment repo
-    syncWave: "0"                   # Default ordering (default: "0")
+    syncWave: "0"                   # Written onto the Application (default: "0")
     valueFiles:
       - values.yaml
       - values-<env>.yaml
@@ -75,7 +75,7 @@ apps:
 | `name`       | Yes      | Unique name for the application (used in ArgoCD Application) |
 | `namespace`  | Yes      | Target namespace for deployment (must be owned by tenant)    |
 | `chartPath`  | Yes      | Path to the Helm chart within the deployment repo            |
-| `syncWave`   | No       | Sync wave for ordering (default: "0")                        |
+| `syncWave`   | No       | Sync wave written onto the Application (default: "0")        |
 | `valueFiles` | yes      | List of values files to use (base + environment-specific)    |
 
 ## Adding a New App
@@ -142,7 +142,11 @@ deleting the file plus the same lines.
 | non         | `jdwlabs-non` | `argocd/non/config.yaml` | 
 | prd         | `jdwlabs-prd` | `argocd/prd/config.yaml` |
 
-## Sync Wave Ordering
+## Sync Waves
+
+`syncWave` is written onto the Application but does not make one Application
+wait for another. An Application that starts too early is retried a few times,
+then waits for a new revision or a manual sync.
 
 | Wave | Charts                 |
 |------|------------------------|
