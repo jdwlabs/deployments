@@ -233,6 +233,19 @@ class ValueFiles(RepoCase):
                                  "charts/a/off.yaml": self.OFF})
         self.assert_needs_line(("on.yaml", "off.yaml"), "reorders valueFiles")
 
+    def test_a_file_listed_twice_counts_at_its_last_place(self):
+        for before, after in ((("on.yaml", "off.yaml", "on.yaml"), ("on.yaml", "off.yaml")),
+                              (("off.yaml", "on.yaml"), ("off.yaml", "on.yaml", "off.yaml"))):
+            with self.subTest(after=after):
+                self.base = self.commit({NON: apps(reading("a", *before)), "charts/a/off.yaml": self.OFF})
+                self.assert_needs_line(after, "reorders valueFiles")
+
+    def test_dropping_a_repeat_that_changes_nothing_passes(self):
+        self.base = self.commit({NON: apps(reading("a", "off.yaml", "off.yaml", "on.yaml")),
+                                 "charts/a/off.yaml": self.OFF})
+        code, out = self.listing("off.yaml", "on.yaml")
+        self.assertEqual(code, 0, out)
+
     def test_reordering_an_unreadable_file_fails_closed(self):
         self.base = self.commit({"charts/a/off.yaml": "!!bool maybe\n"})
         self.assert_needs_line(("values.yaml", "off.yaml", "on.yaml"), "reorders valueFiles")

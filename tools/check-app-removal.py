@@ -136,6 +136,11 @@ def layered(texts):
     return merged
 
 
+def effective_order(files):
+    """Helm layers a file listed twice both times, so its last place decides."""
+    return list(dict.fromkeys(reversed(files)))[::-1]
+
+
 def lost_values(old, new, read_old, read_new):
     """Describe what new no longer takes from the values files old listed."""
     was, now = old["valueFiles"], new["valueFiles"]
@@ -153,8 +158,8 @@ def lost_values(old, new, read_old, read_new):
         # Helm reads the chart's values.yaml as the bottom layer in any case.
         elif not (name == "values.yaml" and index == 0):
             lost.append(f"stops reading {clean(name)}")
-    kept = [renamed[f] for f in dict.fromkeys(was) if f in renamed]
-    reordered = [f for f in dict.fromkeys(now) if f in kept]
+    kept = [renamed[f] for f in effective_order(was) if f in renamed]
+    reordered = [f for f in effective_order(now) if f in kept]
     if kept != reordered:
         texts = {f: read_new(new["chartPath"], f) for f in kept}
         try:
