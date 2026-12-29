@@ -1,0 +1,7 @@
+# Deliberate application removals and moves, checked by tools/check-app-removal.py.
+# Argo CD deletes what an entry deployed when the entry disappears or moves, so
+# add a line here in the same change. Only newly added lines count; keep old ones.
+#
+#   remove <env>/<name>: <reason>   entry removed or renamed
+#   move <env>/<name>: <reason>     namespace or chartPath changed
+#   repair <path>: <reason>         the copy on main cannot be read

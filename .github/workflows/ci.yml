@@ -165,6 +165,21 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
+        with:
+          # The removal check reads the commit this change is compared against.
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.x"
+
+      - name: Install dependencies
+        run: pip install PyYAML
+
+      - name: Reject undeclared application removals
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        run: python3 tools/check-app-removal.py --event "$GITHUB_EVENT_NAME" --before "$BEFORE_SHA"
 
       - name: Validate ArgoCD config files
         run: |
