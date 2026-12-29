@@ -86,6 +86,26 @@ apps:
 3. Add an entry to each relevant `argocd/<env>/config.yaml`
 4. Open a pull request; merging it to `main` deploys the app
 
+## Removing, Renaming or Moving an App
+
+Argo CD deletes an application and its workloads when its entry leaves
+`argocd/<env>/config.yaml`, so CI (`validate-config`) fails unless the same
+change adds a line to `argocd/removals.txt`:
+
+```
+remove <env>/<name>: <reason>   # entry removed or renamed, or the whole file deleted
+move <env>/<name>: <reason>     # namespace or chartPath changed
+```
+
+Only lines the change adds count, so keep the old ones; rewording one adds
+nothing. Config files live only at `argocd/<env>/config.yaml`: Argo CD's `*`
+also matches `/`, so CI rejects a deeper one.
+
+If `main` holds a file that cannot be read, add `repair <path>: <reason>` with
+the fix. It is then compared with its last readable version. `apps` must stay a list:
+retiring every app of an environment means `apps: []` plus one line per app, or
+deleting the file plus the same lines.
+
 ## Adding a New Environment
 
 1. Create `argocd/<env>/config.yaml` with the app definitions
