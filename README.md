@@ -107,6 +107,23 @@ Only lines the change adds count, so keep the old ones; rewording one adds
 nothing. Config files live only at `argocd/<env>/config.yaml`: Argo CD's `*`
 also matches `/`, so CI rejects a deeper one.
 
+Reverting a declared change is a change of its own and needs a new line, so an
+urgent rollback must include it. `git revert` also takes out the line the
+original change added; putting back that same text alone is not a new line. For
+a move of `prd/usersrole` out of `jdwlabs-prd`:
+
+```sh
+git revert --no-commit <commit>
+git checkout HEAD -- argocd/removals.txt   # keep the old line
+echo 'move prd/usersrole: roll back the namespace change' >> argocd/removals.txt
+git commit
+```
+
+The check compares a pull request with the base branch it had when the run
+started. A stacked pull request retargeted to `main` without a push keeps its
+old green result, so push to it, or close and reopen it. Re-running the job is
+not enough: a re-run tests the same commit against the same base.
+
 If `main` holds a file that cannot be read, add `repair <path>: <reason>` with
 the fix. It is then compared with its last readable version. `apps` must stay a list:
 retiring every app of an environment means `apps: []` plus one line per app, or

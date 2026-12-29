@@ -350,6 +350,15 @@ class Declarations(RepoCase):
             self.assertEqual(code, 1, out)
 
 
+class Rollback(RepoCase):
+    def test_reverting_a_declared_move_needs_a_second_line(self):
+        line = "move non/a-non: x\n"
+        moved = apps(entry("a-non", namespace="x"), entry("b-non"))
+        self.base = self.commit({NON: moved, car.DECLARATIONS: line})
+        self.assertEqual(self.check({NON: TWO})[0], 1)
+        self.assertEqual(self.check({car.DECLARATIONS: line + "move non/a-non: roll back\n"})[0], 0)
+
+
 class Nested(RepoCase):
     NESTED = "argocd/non/x/config.yaml"
 
