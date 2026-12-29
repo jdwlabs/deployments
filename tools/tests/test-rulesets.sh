@@ -8,6 +8,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 DIR="${ROOT}/.github/rulesets"
 E2E="${DIR}/e2e-test-branches.json"
 NAMING="${DIR}/branch-naming-convention.json"
+REVIEW_GATE="${DIR}/prd-promotion-review-gate.json"
 
 PASS=0
 FAIL=0
@@ -33,6 +34,9 @@ assert_eq "e2e ruleset: restricts creation, update and deletion" \
 # The bot is an Integration; it must never be listed, or it could push here.
 assert_eq "e2e ruleset: only organization admins bypass" \
   "$(jq -c '.bypass_actors' "$E2E" 2>/dev/null)" '[{"actor_id":null,"actor_type":"OrganizationAdmin","bypass_mode":"always"}]'
+# The release App opens the promotion pull requests this gate holds for review.
+assert_eq "review gate: only organization admins bypass" \
+  "$(jq -c '.bypass_actors' "$REVIEW_GATE" 2>/dev/null)" '[{"actor_id":null,"actor_type":"OrganizationAdmin","bypass_mode":"always"}]'
 
 pattern=$(jq -r '.rules[] | select(.type == "branch_name_pattern") | .parameters.pattern' "$NAMING" 2>/dev/null)
 for good in e2e-test/probe feat/ABC-1-x chore/x; do
