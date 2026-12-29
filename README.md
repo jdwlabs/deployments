@@ -94,8 +94,14 @@ change adds a line to `argocd/removals.txt`:
 
 ```
 remove <env>/<name>: <reason>   # entry removed or renamed, or the whole file deleted
-move <env>/<name>: <reason>     # namespace or chartPath changed
+move <env>/<name>: <reason>     # namespace or chartPath changed, or a values file is no longer read
 ```
+
+A values file is no longer read when it leaves `valueFiles`, or when a
+reordering lets a later file switch off what an earlier one switched on. Adding
+a file, renaming one without editing it, and dropping a `values.yaml` listed
+first (Helm reads it anyway) need no line. Editing the contents of a listed file
+is not checked.
 
 Only lines the change adds count, so keep the old ones; rewording one adds
 nothing. Config files live only at `argocd/<env>/config.yaml`: Argo CD's `*`

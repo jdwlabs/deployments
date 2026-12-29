@@ -3,14 +3,18 @@
 
 The ApplicationSet reads argocd/<env>/config.yaml, and a shorter list is valid
 input to it: it deletes the applications that are gone, workloads included. So
-an entry may only disappear, or change where it deploys, when the same change
-adds a line to argocd/removals.txt:
+an entry may only disappear, change where it deploys, or stop reading a values
+file, when the same change adds a line to argocd/removals.txt:
 
     remove <env>/<name>: <reason>   (removed or renamed)
-    move <env>/<name>: <reason>     (namespace or chartPath changed)
+    move <env>/<name>: <reason>     (namespace, chartPath or valueFiles changed)
     repair <path>: <reason>         (the base branch's copy cannot be read)
 
 A repaired file is compared with its last readable version.
+
+Renaming a values file without editing it stops nothing. Reordering counts only
+when it switches something off, and dropping a leading values.yaml never counts,
+because Helm reads that file anyway.
 
 Only a line the change itself adds counts, so an old line permits nothing.
 
@@ -19,6 +23,7 @@ Exit codes: 0 pass, 1 undeclared or invalid, 2 the base could not be read.
 
 import argparse
 import collections
+import os
 import re
 import subprocess
 import sys
@@ -95,12 +100,75 @@ def parse_file(path, text):
         if not isinstance(name, str) or not name:
             problems.append(f"{clean(path)}: apps[{index}] has no name")
             continue
-        apps.setdefault(f"{env}/{name}", []).append({f: entry.get(f) for f in MOVE_FIELDS})
+        values = {f: entry.get(f) for f in MOVE_FIELDS}
+        listed = entry.get("valueFiles")
+        values["valueFiles"] = [str(f) for f in listed] if isinstance(listed, list) else []
+        apps.setdefault(f"{env}/{name}", []).append(values)
     return apps, problems
 
 
-def changes(old, new):
-    return [(f, old[f], new[f]) for f in old if old[f] != new[f]]
+def merge(base, over):
+    """Layer one values document over another the way Helm does."""
+    if not (isinstance(base, dict) and isinstance(over, dict)):
+        return over
+    merged = dict(base)
+    for key, value in over.items():
+        if value is None:
+            merged.pop(key, None)
+        else:
+            merged[key] = merge(base.get(key), value)
+    return merged
+
+
+def switched_off(before, after):
+    """Say whether a setting that was on in before is off or gone in after."""
+    if isinstance(before, dict) and isinstance(after, dict):
+        return any(switched_off(value, after.get(key)) for key, value in before.items())
+    on = before not in (None, False, {}, [])
+    return on and after in (None, False, {}, [])
+
+
+def layered(texts):
+    merged = {}
+    for text in texts:
+        document = yaml.safe_load(text)
+        merged = merge(merged, {} if document is None else document)
+    return merged
+
+
+def lost_values(old, new, read_old, read_new):
+    """Describe what new no longer takes from the values files old listed."""
+    was, now = old["valueFiles"], new["valueFiles"]
+    renamed, lost = {}, []
+    added = [f for f in now if f not in was]
+    for index, name in enumerate(was):
+        if name in now:
+            renamed[name] = name
+            continue
+        content = read_old(old["chartPath"], name)
+        same = next((f for f in added if content is not None and read_new(new["chartPath"], f) == content), None)
+        if same is not None:
+            added.remove(same)
+            renamed[name] = same
+        # Helm reads the chart's values.yaml as the bottom layer in any case.
+        elif not (name == "values.yaml" and index == 0):
+            lost.append(f"stops reading {clean(name)}")
+    kept = [renamed[f] for f in dict.fromkeys(was) if f in renamed]
+    reordered = [f for f in dict.fromkeys(now) if f in kept]
+    if kept != reordered:
+        texts = {f: read_new(new["chartPath"], f) for f in kept}
+        try:
+            off = switched_off(*(layered(texts[f] for f in order) for order in (kept, reordered)))
+        except Exception:  # a file that cannot be read cannot be shown harmless
+            off = True
+        if off:
+            lost.append("reorders valueFiles so that a setting is switched off")
+    return lost
+
+
+def changes(old, new, read_old, read_new):
+    moved = [f"{f} from {clean(old[f])} to {clean(new[f])}" for f in MOVE_FIELDS if old[f] != new[f]]
+    return ([f"changes {', '.join(moved)}"] if moved else []) + lost_values(old, new, read_old, read_new)
 
 
 def parse_declarations(text):
@@ -127,7 +195,7 @@ def last_readable(path, history):
     return {}
 
 
-def compare(base_files, head_files, history):
+def compare(base_files, head_files, history, read_old, read_new):
     errors = []
     old_lines, old_unreadable = parse_declarations(base_files.get(DECLARATIONS, ""))
     new_lines, new_unreadable = parse_declarations(head_files.get(DECLARATIONS, ""))
@@ -182,16 +250,14 @@ def compare(base_files, head_files, history):
         else:
             changed = []
             for new_values in after[identifier]:
-                differences = [changes(old, new_values) for old in old_values]
+                differences = [changes(old, new_values, read_old, read_new) for old in old_values]
                 if all(differences):
                     changed = differences[0]
                     break
             if not changed:
                 continue
             action = "move"
-            what = "changes " + ", ".join(
-                f"{f} from {clean(a)} to {clean(b)}" for f, a, b in changed
-            )
+            what = ", ".join(changed)
         if (action, identifier) in declared:
             print(f"declared: {clean(identifier)} {what}")
         else:
@@ -215,9 +281,21 @@ def main(argv=None):
             except BaseUnreadable:
                 continue  # the commit that deleted the file
 
+    def read_old(chart, name):
+        try:
+            return git(args.repo, "show", f"{base}:{os.path.normpath(f'{chart}/{name}')}")
+        except (BaseUnreadable, ValueError):
+            return None
+
+    def read_new(chart, name):
+        try:
+            return (args.repo / str(chart) / name).read_text(errors="replace")
+        except (OSError, ValueError):
+            return None
+
     try:
         base = resolve_base(args.repo, args.event, args.before)
-        errors = compare(read_base(args.repo, base), read_head(args.repo), history)
+        errors = compare(read_base(args.repo, base), read_head(args.repo), history, read_old, read_new)
     except BaseUnreadable as exc:
         print(f"::error::cannot read the base to compare against: {clean(exc)}")
         return 2

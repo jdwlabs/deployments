@@ -20,6 +20,10 @@ def entry(name, namespace="ns", chart="charts/a", wave="1"):
     return f'  - name: {name}\n    namespace: {namespace}\n    chartPath: {chart}\n    syncWave: "{wave}"\n'
 
 
+def reading(name, *files, **kwargs):
+    return entry(name, **kwargs) + "    valueFiles:\n" + "".join(f"      - {f}\n" for f in files)
+
+
 def apps(*entries):
     return "apps:\n" + "".join(entries)
 
@@ -157,6 +161,85 @@ class Changes(RepoCase):
                                      + '  - name: "x\\n::warning::y"\n'})
         self.assertEqual(code, 1)
         self.assertNotIn("\n::warning", out)
+
+
+class ValueFiles(RepoCase):
+    OFF = "extra:\n  enabled: false\n"
+    ON = "extra:\n  enabled: true\n"
+
+    def setUp(self):
+        super().setUp()
+        self.base = self.commit({
+            NON: apps(reading("a", "values.yaml", "on.yaml", "off.yaml")),
+            "charts/a/values.yaml": "replicas: 1\n",
+            "charts/a/on.yaml": self.ON,
+            "charts/a/off.yaml": "other: 1\n",
+        })
+
+    def listing(self, *files, **more):
+        return self.check({NON: apps(reading("a", *files)), **more})
+
+    def assert_needs_line(self, files, text, **more):
+        code, out = self.listing(*files, **more)
+        self.assertEqual(code, 1, out)
+        self.assertIn(text, out)
+        self.assertIn("move non/a: <reason>", out)
+
+    def test_file_taken_out(self):
+        self.assert_needs_line(("values.yaml", "off.yaml"), "stops reading on.yaml")
+
+    def test_every_file_taken_out(self):
+        code, out = self.check({NON: apps(entry("a"))})
+        self.assertEqual(code, 1, out)
+        self.assertIn("move non/a: <reason>", out)
+
+    def test_declared(self):
+        code, out = self.listing("values.yaml", "off.yaml", **{car.DECLARATIONS: "move non/a: x\n"})
+        self.assertEqual(code, 0, out)
+
+    def test_added_file_passes(self):
+        code, out = self.listing("values.yaml", "on.yaml", "off.yaml", "more.yaml")
+        self.assertEqual(code, 0, out)
+
+    def test_rename_with_the_same_content_passes(self):
+        code, out = self.listing("values.yaml", "new.yaml", "off.yaml",
+                                 **{"charts/a/new.yaml": self.ON, "charts/a/on.yaml": None})
+        self.assertEqual(code, 0, out)
+
+    def test_rename_with_other_content(self):
+        self.assert_needs_line(("values.yaml", "new.yaml", "off.yaml"), "stops reading on.yaml",
+                               **{"charts/a/new.yaml": self.OFF, "charts/a/on.yaml": None})
+
+    def test_chart_default_values_listed_first_can_be_dropped(self):
+        # Helm loads it as the base layer whether or not it is listed.
+        code, out = self.listing("on.yaml", "off.yaml")
+        self.assertEqual(code, 0, out)
+
+    def test_chart_default_values_listed_later_cannot_be_dropped(self):
+        self.base = self.commit({NON: apps(reading("a", "on.yaml", "values.yaml"))})
+        self.assert_needs_line(("on.yaml",), "stops reading values.yaml")
+
+    def test_reordering_files_that_do_not_overlap_passes(self):
+        code, out = self.listing("off.yaml", "on.yaml", "values.yaml")
+        self.assertEqual(code, 0, out)
+
+    def test_reordering_that_switches_nothing_off_passes(self):
+        self.base = self.commit({"charts/a/off.yaml": self.OFF})
+        code, out = self.listing("values.yaml", "off.yaml", "on.yaml")
+        self.assertEqual(code, 0, out)
+
+    def test_reordering_that_switches_something_off(self):
+        self.base = self.commit({NON: apps(reading("a", "off.yaml", "on.yaml")),
+                                 "charts/a/off.yaml": self.OFF})
+        self.assert_needs_line(("on.yaml", "off.yaml"), "reorders valueFiles")
+
+    def test_reordering_an_unreadable_file_fails_closed(self):
+        self.base = self.commit({"charts/a/off.yaml": "!!bool maybe\n"})
+        self.assert_needs_line(("values.yaml", "off.yaml", "on.yaml"), "reorders valueFiles")
+
+    def test_editing_a_listed_file_passes(self):
+        code, out = self.check({"charts/a/on.yaml": self.OFF})
+        self.assertEqual(code, 0, out)
 
 
 class Base(RepoCase):

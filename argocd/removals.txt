@@ -3,5 +3,5 @@
 # add a line here in the same change. Only newly added lines count; keep old ones.
 #
 #   remove <env>/<name>: <reason>   entry removed or renamed
-#   move <env>/<name>: <reason>     namespace or chartPath changed
+#   move <env>/<name>: <reason>     namespace, chartPath or valueFiles changed
 #   repair <path>: <reason>         the copy on main cannot be read
