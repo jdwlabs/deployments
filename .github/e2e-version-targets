@@ -1,8 +1,11 @@
 # Services the E2E workflow waits on before running the gate, one
 # "<chart> <version-url>" per line. List every service and frontend the suites
 # use on non: one missing here is tested at whatever version it happens to be
-# running. Frontends serve their version as plain text at /VERSION. The Go services answer on hostnames of their own
-# because /actuator/* on the shared API host is the JVM's.
+# running. That is still so for servicediscovery, which the browser suite uses
+# but which reports no version: it answers any unknown path with its greeting.
+# Frontends serve their version as plain text at /VERSION. The Go services
+# answer on hostnames of their own because /actuator/* on the shared API host is
+# the JVM's.
 usersrole https://usersrole.non.jdwlabs.com/actuator/info
 identity-service https://identity-service.non.jdwlabs.com/actuator/info
 profile-service https://profile-service.non.jdwlabs.com/actuator/info

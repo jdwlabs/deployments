@@ -178,6 +178,12 @@ pull request for any other chart is opened on a pass that says nothing about
 that chart, and its body says so: check it on non before merging. A chart whose
 `appVersion` moved while E2E was running is left to the run for that bump.
 
+The wait covers all of them at once. If one service or frontend never serves its
+version on non, the run fails and **no** chart is promoted automatically, not
+only that one. It clears once non serves the version `main` asks for and E2E has
+run again. If another chart can't wait, check it on non and dispatch
+`Promote PRD` for it by hand.
+
 ## What the drift check covers
 
 Because promotion waits for a review, and an unlisted chart for a dispatch, a
