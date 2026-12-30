@@ -95,7 +95,7 @@ mkdir "$WORK_DIR/bin"
 cat > "$WORK_DIR/bin/curl" <<'EOF'
 #!/usr/bin/env bash
 case "${!#}" in
-  */missing/VERSION) exit 22 ;;
+  */missing/VERSION) printf '<!doctype html>\n<html><body>app</body></html>\n' ;;
   */VERSION) printf '2.1.6\n' ;;
   *) printf '{"build":{"version":"1.4.2"}}' ;;
 esac
@@ -110,7 +110,7 @@ assert_eq "frontend: reads the plain version file" "$rc" "0"
 out=$(fetched https://f.non.jdwlabs.com/VERSION 2.1.7); rc=$?
 assert_contains "frontend: an old version keeps it waiting" "$rc $out" "1 ::error::timed out"
 out=$(fetched https://f.non.jdwlabs.com/missing/VERSION 2.1.6); rc=$?
-assert_contains "frontend: no version file counts as nothing" "$out" "last saw nothing"
+assert_contains "frontend: an index page instead of a version counts as nothing" "$out" "last saw nothing"
 out=$(fetched https://s.non.jdwlabs.com/actuator/info 1.4.2); rc=$?
 assert_eq "service: still reads the JSON build version" "$rc" "0"
 

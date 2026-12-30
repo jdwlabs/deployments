@@ -39,8 +39,7 @@ with releases whose chart content did not change.
    the job to finish, and cancelling the run cancels promotion too. It uploads
    nothing.
    Make it blocking by removing that line, once it has stayed green across
-   real releases. The wait covers the services only, because the frontends
-   report no version.
+   real releases.
 3. On E2E **success** of a run on `main`, `Promote PRD` runs (it also
    supports direct `workflow_dispatch`, the only path for a chart that is not
    on the allowlist):
@@ -395,8 +394,8 @@ PRs only move `image.tag`.
 remotes-API contract. They crossed onto the current line together, and they
 move as a set whenever that contract changes:
 
-1. Verify in non that the shell and all remotes work as a set. The E2E gate
-   does not do this: it tests only the API services.
+1. Verify in non that the shell and all remotes work as a set. The browser
+   tests cover part of this, but do not block: read the `ui-live` job.
 2. Promote the set in one coordinated window: one bot PR per app (reviewable
    independently), merged consecutively, with ArgoCD expected to converge
    within the window. Schedule in a low-traffic period.

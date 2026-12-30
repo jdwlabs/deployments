@@ -188,9 +188,8 @@ jobs:
           if-no-files-found: ignore
 
   ui-live:
-    # Informative until its record on real releases is known: the frontends
-    # report no version, so a run can meet a rollout still in progress. Remove
-    # this line to make a red browser run hold promotion.
+    # Informative until its record on real releases is known. Remove this line to
+    # make a red browser run hold promotion.
     continue-on-error: true
     runs-on: ubuntu-latest
     # 15 minutes of version wait, the browser image pull and a short suite.

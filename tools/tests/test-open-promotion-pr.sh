@@ -43,8 +43,8 @@ chmod +x "$WORK_DIR/bin/gh"
 cd "$WORK_DIR/repo" || exit 1
 git init -q .
 mkdir -p .github
-echo "api https://api.example/info" > .github/e2e-version-targets
-for c in api container; do
+printf 'api https://api.example/info\nauthui https://authui.example/VERSION\n' > .github/e2e-version-targets
+for c in api container authui; do
   mkdir -p "charts/$c"
   printf 'image:\n  tag: "%s"\nsidecar:\n  image:\n    tag: keep\n' "$OLD" > "charts/$c/values-prd.yaml"
 done
@@ -79,6 +79,10 @@ assert_eq "new proposal: leaves the checkout clean" "$(git status --porcelain)" 
 run container "$NEW"
 assert_has "uncovered chart: says E2E does not test it" "Not covered by the E2E gate" "$WORK_DIR/body"
 assert_has "module-federation chart: says to merge the set together" "merged together" "$WORK_DIR/body"
+
+run authui "$NEW"
+assert_has "frontend: says a red browser run does not stop it" "a failure there does not stop this pull request" "$WORK_DIR/body"
+assert_lacks "frontend: does not claim the gate tests it" "tests it." "$WORK_DIR/body"
 
 BACKED=false run api "$NEW"
 assert_has "manual dispatch: claims no E2E run" "no E2E run backs this tag" "$WORK_DIR/body"

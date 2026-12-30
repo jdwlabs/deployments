@@ -92,6 +92,8 @@ fi
 
 if [ "$E2E_BACKED" != true ]; then
   coverage="**None**: dispatched by hand, so no E2E run backs this tag. Check it on non yourself."
+elif grep -qE "^${app}[[:space:]].*/VERSION$" "$targets"; then
+  coverage="The browser tests ran against this version on non, but **a failure there does not stop this pull request**: check the \`ui-live\` job of the run below."
 elif grep -qE "^${app}[[:space:]]" "$targets"; then
   coverage="The E2E gate waits for this chart's version on non and tests it."
 else
