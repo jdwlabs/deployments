@@ -25,7 +25,8 @@ fetch_version() {
   local body
   body=$(curl -fsS --max-time "$FETCH_TIMEOUT_SECONDS" "$1") || return 1
   case "$1" in
-    */VERSION) printf '%s' "$body" | tr -d '[:space:]' ;;
+    # A frontend answers a path it doesn't have with its index page and a 200.
+    */VERSION) printf '%s' "$body" | tr -d '[:space:]' | grep -xE '[A-Za-z0-9_][A-Za-z0-9._-]{0,127}' ;;
     *) printf '%s' "$body" | jq -er '.build.version | strings' ;;
   esac
 }
