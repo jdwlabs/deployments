@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Polls each target's /actuator/info until it reports the expected version,
+# Polls each target's /actuator/info or /VERSION until it reports the expected version,
 # and fails once the deadline passes.
 #
 # E2E fires as soon as the apps pipeline has merged its chart bumps, which is
@@ -7,7 +7,7 @@
 # previous pods, so a pass or a fail would be about the wrong build.
 #
 # Usage: bash tools/wait-for-versions.sh <expected-file>
-#   <expected-file> holds "<service> <info-url> <version>" lines, as printed by
+#   <expected-file> holds "<service> <version-url> <version>" lines, as printed by
 #   tools/e2e-expected-versions.sh.
 # Env:
 #   WAIT_TIMEOUT_SECONDS   default 900
@@ -15,13 +15,19 @@
 #   FETCH_TIMEOUT_SECONDS  default 10; caps a single fetch, so the total wait
 #                          stays within WAIT_TIMEOUT_SECONDS plus this.
 #   VERSION_FETCH          executable called as `$VERSION_FETCH <url>` that
-#                          prints the reported version; defaults to curl + jq.
+#                          prints the reported version; defaults to curl, plus jq
+#                          for /actuator/info.
 # Exit codes: 0 = every target current; 1 = deadline passed, or no targets;
 # 2 = usage error or malformed targets.
 set -uo pipefail
 
 fetch_version() {
-  curl -fsS --max-time "$FETCH_TIMEOUT_SECONDS" "$1" | jq -er '.build.version | strings'
+  local body
+  body=$(curl -fsS --max-time "$FETCH_TIMEOUT_SECONDS" "$1") || return 1
+  case "$1" in
+    */VERSION) printf '%s' "$body" | tr -d '[:space:]' ;;
+    *) printf '%s' "$body" | jq -er '.build.version | strings' ;;
+  esac
 }
 
 fetch() {
@@ -49,7 +55,7 @@ main() {
     n=$((n + 1))
     [ -n "$s$u$v" ] || continue
     if [ -z "$s" ] || [ -z "$u" ] || [ -z "$v" ]; then
-      echo "::error::${file} line ${n} needs '<service> <info-url> <version>'; an empty version would match a failed fetch." >&2
+      echo "::error::${file} line ${n} needs '<service> <version-url> <version>'; an empty version would match a failed fetch." >&2
       return 2
     fi
     services+=("$s"); urls+=("$u"); expected+=("$v"); last+=("")

@@ -66,6 +66,14 @@ out=$(CHARTS_DIR="$CHARTS" bash "$SCRIPT" "$WORK_DIR/t-missing" non 2>&1); rc=$?
 assert_eq "unknown chart: exits one" "$rc" "1"
 assert_contains "unknown chart: says so" "$out" "::error::[missing]"
 
+printf 'pinned https://pinned.non.jdwlabs.com/VERSION\n' > "$WORK_DIR/t-version"
+out=$(CHARTS_DIR="$CHARTS" bash "$SCRIPT" "$WORK_DIR/t-version" non); rc=$?
+assert_eq "frontend version file: resolves" "$rc $out" "0 pinned https://pinned.non.jdwlabs.com/VERSION 0.0.3"
+
+printf 'pinned https://pinned.non.jdwlabs.com/VERSION/x\n' > "$WORK_DIR/t-path"
+out=$(CHARTS_DIR="$CHARTS" bash "$SCRIPT" "$WORK_DIR/t-path" non 2>&1); rc=$?
+assert_eq "any other path: exits one" "$rc" "1"
+
 printf 'pinned http://pinned.non.jdwlabs.com/actuator/info\n' > "$WORK_DIR/t-http"
 out=$(CHARTS_DIR="$CHARTS" bash "$SCRIPT" "$WORK_DIR/t-http" non 2>&1); rc=$?
 assert_eq "non-https or non-info URL: exits one" "$rc" "1"
@@ -94,6 +102,11 @@ assert_eq "repository targets: resolve" "$rc" "0"
 assert_eq "repository targets: one line per configured target" \
   "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" \
   "$(grep -cv '^[[:space:]]*\(#\|$\)' "$ROOT/.github/e2e-version-targets")"
+
+# The browser suite loads these four. One left out is tested at an old version.
+for app in container authui usersui rolesui; do
+  assert_contains "repository targets: waits for ${app}" "$out" "${app} https://${app}.non.jdwlabs.com/VERSION "
+done
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

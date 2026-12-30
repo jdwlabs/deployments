@@ -27,7 +27,7 @@ with releases whose chart content did not change.
 1. The apps-repo pipeline releases a project, pushes its image, merges the
    chart `appVersion` bump here (non-only), and dispatches `apps-deployed`.
 2. The `E2E` workflow (`.github/workflows/e2e.yml`, GitHub-hosted) resolves
-   the version each service in `.github/e2e-version-targets` should serve,
+   the version each entry in `.github/e2e-version-targets` should serve,
    waits up to 15 minutes for non to serve it, then runs the api-gate suite
    from the digest-pinned `platform-e2e-api` image against public non. It
    runs on `main`; a dispatch with `-f canary=version` or
@@ -174,7 +174,7 @@ listed chart that is behind, and prd still moves only when the code owner
 merges it. A failing E2E run is visible in the Actions tab and skips
 `Promote PRD`.
 
-The E2E gate tests only the API services in `.github/e2e-version-targets`. A
+The E2E gate waits only for the services and frontends in `.github/e2e-version-targets`. A
 pull request for any other chart is opened on a pass that says nothing about
 that chart, and its body says so: check it on non before merging. A chart whose
 `appVersion` moved while E2E was running is left to the run for that bump.
@@ -352,7 +352,7 @@ only runs on `main`.
 How a run behaves, for reading a red one:
 
 - **Wait step.** `tools/wait-for-versions.sh` polls each target's
-  `/actuator/info` for up to 15 minutes. Each fetch is capped at
+  `/actuator/info`, or a frontend's `/VERSION`, for up to 15 minutes. Each fetch is capped at
   `FETCH_TIMEOUT_SECONDS` (default 10), so the worst case is the wait plus one
   fetch cap, and the step carries `timeout-minutes: 16`. A malformed line in
   the expected-versions file exits 2 instead of being skipped.
