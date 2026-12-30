@@ -81,7 +81,7 @@ assert_has "uncovered chart: says E2E does not test it" "Not covered by the E2E 
 assert_has "module-federation chart: says to merge the set together" "merged together" "$WORK_DIR/body"
 
 run authui "$NEW"
-assert_has "frontend: says a red browser run does not stop it" "a failure there does not stop this pull request" "$WORK_DIR/body"
+assert_has "frontend: says a red browser run does not stop it" "may have failed or not run, and **that does not stop this pull request**" "$WORK_DIR/body"
 assert_lacks "frontend: does not claim the gate tests it" "tests it." "$WORK_DIR/body"
 
 BACKED=false run api "$NEW"
