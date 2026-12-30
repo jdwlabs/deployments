@@ -95,7 +95,7 @@ if [ "$E2E_BACKED" != true ]; then
 elif grep -qE "^${app}[[:space:]]" "$targets"; then
   coverage="The E2E gate waits for this chart's version on non and tests it."
 else
-  coverage="**Not covered by the E2E gate**, which tests only the API services. A passing run says nothing about this chart: check it on non yourself."
+  coverage="**Not covered by the E2E gate**, which does not wait for its version. A passing run says nothing about this chart: check it on non yourself."
 fi
 set_note=""
 case "$app" in

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prints the version each E2E version-wait target should report once <env> has
-# synced this checkout: one "<chart> <info-url> <version>" line per target.
+# synced this checkout: one "<chart> <version-url> <version>" line per target.
 #
 # The apps-deployed dispatch carries only the apps commit, not a version per
 # project, and by the time it fires the release pipeline has already merged
@@ -47,8 +47,8 @@ main() {
   while read -r chart url extra || [ -n "$chart" ]; do
     count=$((count + 1))
     if [[ ! "$chart" =~ ^[a-z0-9-]+$ ]] || [ -n "$extra" ] \
-      || [[ ! "$url" =~ ^https://[a-z0-9.-]+/actuator/info$ ]]; then
-      echo "::error::[${chart}] malformed entry in ${file}: expected '<chart> https://<host>/actuator/info'." >&2
+      || [[ ! "$url" =~ ^https://[a-z0-9.-]+/(actuator/info|VERSION)$ ]]; then
+      echo "::error::[${chart}] malformed entry in ${file}: expected '<chart> https://<host>/actuator/info' or '.../VERSION'." >&2
       failed=$((failed + 1)); continue
     fi
     if [ ! -f "${charts_dir}/${chart}/Chart.yaml" ]; then

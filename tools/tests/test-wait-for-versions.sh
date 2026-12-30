@@ -90,6 +90,30 @@ assert_eq "zero interval: usage error" "$rc" "2"
 out=$(bash "$SCRIPT" 2>&1); rc=$?
 assert_eq "no argument: usage error" "$rc" "2"
 
+# The default fetcher, with curl replaced: plain text at /VERSION, JSON elsewhere.
+mkdir "$WORK_DIR/bin"
+cat > "$WORK_DIR/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+case "${!#}" in
+  */missing/VERSION) exit 22 ;;
+  */VERSION) printf '2.1.6\n' ;;
+  *) printf '{"build":{"version":"1.4.2"}}' ;;
+esac
+EOF
+chmod +x "$WORK_DIR/bin/curl"
+fetched() {
+  printf 'svc %s %s\n' "$1" "$2" > "$WORK_DIR/one"
+  PATH="$WORK_DIR/bin:$PATH" WAIT_TIMEOUT_SECONDS=0 bash "$SCRIPT" "$WORK_DIR/one" 2>&1
+}
+out=$(fetched https://f.non.jdwlabs.com/VERSION 2.1.6); rc=$?
+assert_eq "frontend: reads the plain version file" "$rc" "0"
+out=$(fetched https://f.non.jdwlabs.com/VERSION 2.1.7); rc=$?
+assert_contains "frontend: an old version keeps it waiting" "$rc $out" "1 ::error::timed out"
+out=$(fetched https://f.non.jdwlabs.com/missing/VERSION 2.1.6); rc=$?
+assert_contains "frontend: no version file counts as nothing" "$out" "last saw nothing"
+out=$(fetched https://s.non.jdwlabs.com/actuator/info 1.4.2); rc=$?
+assert_eq "service: still reads the JSON build version" "$rc" "0"
+
 HANG="$WORK_DIR/hang-fetch"
 printf '#!/usr/bin/env bash\nsleep 30\n' > "$HANG"; chmod +x "$HANG"
 start=$(date +%s)
