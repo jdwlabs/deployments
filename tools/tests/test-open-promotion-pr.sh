@@ -44,9 +44,11 @@ cd "$WORK_DIR/repo" || exit 1
 git init -q .
 mkdir -p .github
 printf 'api https://api.example/info\nauthui https://authui.example/VERSION\n' > .github/e2e-version-targets
+printf '# listed charts\nauthui\n' > .github/prd-auto-promote
 for c in api container authui; do
   mkdir -p "charts/$c"
   printf 'image:\n  tag: "%s"\nsidecar:\n  image:\n    tag: keep\n' "$OLD" > "charts/$c/values-prd.yaml"
+  printf 'name: %s\nappVersion: "1.0.2"\n' "$c" > "charts/$c/Chart.yaml"
 done
 git add -A
 git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm fixture
@@ -70,7 +72,10 @@ assert_has "new proposal: staging starts at the checkout" "ref=refs/heads/chore/
 assert_has "new proposal: branch is created at the commit" "ref=refs/heads/chore/promote-api-prd -f sha=$COMMIT" "$WORK_DIR/log"
 assert_has "new proposal: opens the pull request" "pr create -R org/repo --base main --head chore/promote-api-prd" "$WORK_DIR/log"
 assert_has "new proposal: removes the staging branch" "-X DELETE repos/org/repo/git/refs/heads/chore/promote-api-prd-staging" "$WORK_DIR/log"
-assert_has "covered chart: says E2E tests it" "tests it." "$WORK_DIR/body"
+assert_has "covered chart: says E2E tests it" "tests it through non's public routes." "$WORK_DIR/body"
+assert_has "API chart: warns about paths non sends elsewhere" "On non, another service may answer a path that prd sends to this one" "$WORK_DIR/body"
+assert_has "unlisted chart: rollback is a revert" "revert this PR to re-pin \`$OLD\`" "$WORK_DIR/body"
+assert_lacks "unlisted chart: no auto-promote step" "prd-auto-promote" "$WORK_DIR/body"
 content=$(grep -oE 'content=[A-Za-z0-9+/=]+' "$WORK_DIR/log" | cut -d= -f2- | base64 -d)
 assert_eq "new proposal: changes only the image tag" "$content" \
   "$(printf 'image:\n  tag: "%s"\nsidecar:\n  image:\n    tag: keep' "$NEW")"
@@ -82,11 +87,35 @@ assert_has "module-federation chart: says to merge the set together" "merged tog
 
 run authui "$NEW"
 assert_has "frontend: says a red browser run does not stop it" "may have failed or not run, and **that does not stop this pull request**" "$WORK_DIR/body"
-assert_lacks "frontend: does not claim the gate tests it" "tests it." "$WORK_DIR/body"
+assert_lacks "frontend: does not claim the gate tests it" "tests it through" "$WORK_DIR/body"
+assert_has "listed chart: rollback also removes the auto-promote line" "Delete the \`authui\` line from \`.github/prd-auto-promote\` in the same PR, or the next passing E2E run proposes the chart's \`appVersion\` again. Put the line back" "$WORK_DIR/body"
+assert_lacks "frontend: no route warning" "another service may answer" "$WORK_DIR/body"
+assert_has "module-federation chart: revert order" "revert them in reverse order" "$WORK_DIR/body"
+assert_lacks "tag is appVersion: no other-tag note" "This tag is not the chart's" "$WORK_DIR/body"
+
+BACKED=false run authui "$MID"
+assert_has "listed chart, other tag: names what E2E will propose" "not the chart's \`appVersion\` (\`1.0.2\`), which the next passing E2E run proposes" "$WORK_DIR/body"
+assert_has "listed chart, other tag: covers a rollback by dispatch" "If this PR is itself a rollback, delete the \`authui\` line" "$WORK_DIR/body"
+BACKED=false run api "$MID"
+assert_lacks "unlisted chart, other tag: no note" "This tag is not the chart's" "$WORK_DIR/body"
+
+printf 'authui-next\nmy-authui\n' > "$WORK_DIR/similar-list"
+AUTO_PROMOTE="$WORK_DIR/similar-list" run authui "$NEW"
+assert_lacks "similar names in the list do not count" "prd-auto-promote" "$WORK_DIR/body"
+
+AUTO_PROMOTE=does-not-exist run authui "$NEW"
+assert_eq "no auto-promote list: succeeds" "$?" 0
+assert_lacks "no auto-promote list: no auto-promote step" "prd-auto-promote" "$WORK_DIR/body"
+
+printf 'Bad_Name\nauthui\n' > "$WORK_DIR/bad-list"
+AUTO_PROMOTE="$WORK_DIR/bad-list" run authui "$NEW"
+assert_eq "bad entry in the list: still succeeds" "$?" 0
+assert_has "bad entry in the list: valid entries still count" "Delete the \`authui\` line" "$WORK_DIR/body"
 
 BACKED=false run api "$NEW"
 assert_has "manual dispatch: claims no E2E run" "no E2E run backs this tag" "$WORK_DIR/body"
-assert_lacks "manual dispatch: does not say E2E tests it" "tests it." "$WORK_DIR/body"
+assert_has "manual dispatch of an API chart: route warning too" "test such paths directly on this chart's non pod" "$WORK_DIR/body"
+assert_lacks "manual dispatch: does not say E2E tests it" "tests it through" "$WORK_DIR/body"
 
 FAKE_PR=7 FAKE_BRANCH=1 FAKE_PROPOSED="$NEW" FAKE_TITLE="chore(api): promote prd image tag to $MID" run api "$NEW"
 assert_eq "stale title: succeeds" "$?" 0

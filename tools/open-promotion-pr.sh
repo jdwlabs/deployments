@@ -12,6 +12,7 @@
 # Env:   REPO, GH_TOKEN, TRIGGER_DESC, TRIGGER_URL
 #        E2E_BACKED=true when a passing E2E run triggered this, else false
 #        E2E_TARGETS (default: .github/e2e-version-targets)
+#        AUTO_PROMOTE (default: .github/prd-auto-promote)
 # Exit codes: 0 = proposed, already proposed, or already live; other = failed.
 set -euo pipefail
 
@@ -19,6 +20,9 @@ set -euo pipefail
 app="$1" ref="$2"
 : "${REPO:?}" "${TRIGGER_DESC:?}" "${TRIGGER_URL:?}" "${E2E_BACKED:?}"
 targets="${E2E_TARGETS:-.github/e2e-version-targets}"
+auto_promote="${AUTO_PROMOTE:-.github/prd-auto-promote}"
+# shellcheck source=tools/parse-prd-auto-promote.sh
+source "$(dirname "${BASH_SOURCE[0]}")/parse-prd-auto-promote.sh"
 
 file="charts/${app}/values-prd.yaml"
 branch="chore/promote-${app}-prd"
@@ -90,19 +94,36 @@ if [ "$proposed" != "$ref" ]; then
   echo "[${app}] pushed promotion commit ${current} -> ${ref} on ${branch}."
 fi
 
+# Targets without /VERSION are the API services, whose paths are split between
+# services differently on non and prd.
+route_note=""
+if grep -E "^${app}[[:space:]]" "$targets" | grep -qv '/VERSION$'; then
+  route_note=" On non, another service may answer a path that prd sends to this one, and then no test through non's public hostnames reaches this chart: compare the two environments' routes and test such paths directly on this chart's non pod."
+fi
 if [ "$E2E_BACKED" != true ]; then
-  coverage="**None**: dispatched by hand, so no E2E run backs this tag. Check it on non yourself."
+  coverage="**None**: dispatched by hand, so no E2E run backs this tag. Check it on non yourself.${route_note}"
 elif grep -qE "^${app}[[:space:]].*/VERSION$" "$targets"; then
   coverage="The E2E run waited for this version on non. The browser tests may have failed or not run, and **that does not stop this pull request**: check the \`ui-live\` job of the run linked above."
 elif grep -qE "^${app}[[:space:]]" "$targets"; then
-  coverage="The E2E gate waits for this chart's version on non and tests it."
+  coverage="The E2E gate waits for this chart's version on non and tests it through non's public routes.${route_note}"
 else
   coverage="**Not covered by the E2E gate**, which does not wait for its version. A passing run says nothing about this chart: check it on non yourself."
+fi
+rollback="revert this PR to re-pin \`${current}\`; ArgoCD syncs the revert like any other merge."
+# A malformed entry elsewhere in the list is the workflow's to report.
+listed=$(parse_allowlist "$auto_promote" 2>/dev/null) || true
+if grep -qxF -- "$app" <<< "$listed"; then
+  rollback+=" Delete the \`${app}\` line from \`.github/prd-auto-promote\` in the same PR, or the next passing E2E run proposes the chart's \`appVersion\` again. Put the line back once a fixed version is out."
+fi
+app_version=$(sed -n 's/^appVersion:[[:space:]]*"\{0,1\}\([^"[:space:]]*\).*/\1/p' "charts/${app}/Chart.yaml" 2>/dev/null | head -1) || true
+other_tag_note=""
+if [ -n "$app_version" ] && [ "${ref%%@*}" != "$app_version" ] && grep -qxF -- "$app" <<< "$listed"; then
+  other_tag_note="- [ ] This tag is not the chart's \`appVersion\` (\`${app_version}\`), which the next passing E2E run proposes. If this PR is itself a rollback, delete the \`${app}\` line from \`.github/prd-auto-promote\` when merging it."
 fi
 set_note=""
 case "$app" in
   container | authui | rolesui | usersui)
-    set_note="- [ ] \`container\`, \`authui\`, \`rolesui\` and \`usersui\` share the remotes contract: any of them open now are reviewed and merged together." ;;
+    set_note="- [ ] \`container\`, \`authui\`, \`rolesui\` and \`usersui\` share the remotes contract: any of them open now are reviewed and merged together. If they went out together, revert them in reverse order." ;;
 esac
 
 # The "CI is green" line names required-check job contexts ("lint", "template",
@@ -128,8 +149,9 @@ docs/prd-promotion.md for the versioning contract.
 - [ ] The target tag's image is verified to supersede the currently pinned image (two release generations may coexist; a numerically newer-looking tag is not proof).
 - [ ] The digest is the tag's manifest **index** digest, as resolved in this run's log - not a per-architecture child digest, which would read as drift against every other tool.
 - [ ] CI is green: lint, template (values-prd stack renders), validate-config.
-- [ ] Rollback plan understood: revert this PR to re-pin \`${current}\`; ArgoCD syncs the revert like any other merge.
+- [ ] Rollback plan understood: ${rollback}
 ${set_note}
+${other_tag_note}
 
 Merging this PR causes ArgoCD to sync prd to the new tag automatically.
 EOF
