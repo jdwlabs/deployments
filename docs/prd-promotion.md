@@ -138,8 +138,10 @@ explicitly.
 Revert the promotion PR. The revert re-pins the previous tag and ArgoCD syncs
 it like any other merge. For a chart in `.github/prd-auto-promote`, delete its
 line in the same pull request: `appVersion` still names the bad version, so the
-next passing E2E run would propose it again. Image tags are never deleted from the registry, so a
-revert is always executable.
+next passing E2E run would propose it again. Put the line back once a fixed
+version is out. If the rollback is a dispatch with an older tag instead of a
+revert, delete the line when that pull request merges. Image tags are never
+deleted from the registry, so a revert is always executable.
 
 That invariant covers every tag, including ones no environment points at any
 more. `jdwlabs/rolesui:0.5.4-promotion-demo` — an artifact of a promotion
