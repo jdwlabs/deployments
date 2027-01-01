@@ -17,3 +17,6 @@ envs:
   ENVIRONMENT: prod
   AUTH_BASE_URL: https://usersrole.prd.jdwlabs.com
   SERVICE_DISCOVERY_BASE_URL: https://servicediscovery.prd.jdwlabs.com
+
+# Keeps the old pod serving until the gateway stops sending it requests.
+preStopSleepSeconds: 10
