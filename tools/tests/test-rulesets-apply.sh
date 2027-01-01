@@ -13,7 +13,14 @@ cp "$APPLY" "$TMP/rulesets/apply.sh"
 
 cat >"$TMP/bin/gh" <<'STUB'
 #!/usr/bin/env bash
-# READ and WRITE choose how the ruleset with id 2 behaves; all others succeed.
+# READ and WRITE choose how the ruleset with id 2 behaves, LIST how the list of
+# all rulesets does (its value is a name to list, or "fail"). All others succeed.
+if [ "$2" = "--paginate" ]; then
+  echo "GET list" >>"$CALLS"
+  [ "${LIST:-}" != fail ] || { echo 'gh: Server Error (HTTP 502)' >&2; exit 1; }
+  printf 'First\n%s\n' "${LIST:-}"
+  exit 0
+fi
 if [ "$2" = "-X" ]; then
   method=$3 endpoint=$4 mode=${WRITE:-ok}
   cat >/dev/null
@@ -24,8 +31,10 @@ echo "$method $endpoint" >>"$CALLS"
 id=${endpoint##*/}
 [ "$id" = 2 ] || mode=ok
 fail() { echo "gh: $1" >&2; exit 1; }
+declare -A live=([1]=First [2]=Second [3]=Third)
 case "$mode" in
-  ok) printf '{"id":%s}\n' "${id/rulesets/9}" ;;
+  ok) printf '{"id":%s,"name":"%s"}\n' "${id/rulesets/9}" "${live[$id]:-}" ;;
+  hang) kill -TERM "$PPID"; sleep 1; exit 1 ;;
   timeout) fail 'Get "https://api.github.com/": net/http: TLS handshake timeout' ;;
   forbidden) echo '{"message":"Forbidden"}'; fail 'Forbidden (HTTP 403)' ;;
   server) fail 'Server Error (HTTP 502)' ;;
@@ -102,6 +111,27 @@ for bad in '' '{"id":3,' '{"id":3}' '{"id":"x","name":"Third"}'; do
   printf '%s' "$bad" >"$TMP/rulesets/c.json"
   run -- ; check "broken file '${bad}': nothing written" nonzero "" "c.json"
 done
+
+fixtures
+echo '{"id":1,"name":"Copy"}' >"$TMP/rulesets/c.json"
+run -- ; check "two files with one id: nothing written" nonzero "" "both have the id 1"
+
+fixtures
+run READ=notfound LIST=Second -- --recreate-missing
+check "second --recreate-missing: the live name stops it" nonzero "" "exists already"
+run READ=notfound LIST=fail -- --recreate-missing
+check "list of live rulesets unreadable: nothing created" nonzero "" "could not list"
+run READ=notfound -- --recreate-missing
+check "after a creation: says to export it" zero "PUT $R/1;POST $R;PUT $R/3;" "export this ruleset now"
+echo '{"name":"Third"}' >"$TMP/rulesets/c.json"
+run LIST=Third -- ; check "file without an id, second run: nothing written" nonzero "" "exists already"
+
+fixtures
+echo '{"id":2,"name":"Other"}' >"$TMP/rulesets/b.json"
+run -- --dry-run; check "another live name is shown" zero "" 'RENAMES the live ruleset "Second"'
+
+fixtures
+run WRITE=hang -- ; check "interrupted: says what was applied" nonzero "PUT $R/1;PUT $R/2;" "Applied before it: a.json"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
