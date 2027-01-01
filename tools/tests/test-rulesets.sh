@@ -24,6 +24,12 @@ for f in "$DIR"/*.json; do
   if jq empty "$f" 2>/dev/null; then ok "$(basename "$f") is valid JSON"; else no "$(basename "$f") is valid JSON" "jq could not parse it"; fi
 done
 
+# apply.sh matches on id: a file without one is created again beside the
+# ruleset it was meant to update.
+for f in "$DIR"/*.json; do
+  if jq -e '.id | type == "number"' "$f" >/dev/null 2>&1; then ok "$(basename "$f") has an id"; else no "$(basename "$f") has an id" "no numeric .id"; fi
+done
+
 assert_eq "e2e ruleset: name" "$(jq -r '.name' "$E2E" 2>/dev/null)" "E2E Test Branches"
 assert_eq "e2e ruleset: targets branches" "$(jq -r '.target' "$E2E" 2>/dev/null)" "branch"
 assert_eq "e2e ruleset: enforced, not evaluate-only" "$(jq -r '.enforcement' "$E2E" 2>/dev/null)" "active"
