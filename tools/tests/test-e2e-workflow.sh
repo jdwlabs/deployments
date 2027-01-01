@@ -166,5 +166,24 @@ assert_eq "the check runs on every pull request to main" "$(yq '.on.pull_request
 assert_eq "the check checks out main as it is now, never the head"   "$(yq '.jobs["tested-image"].steps[0].with.ref' "$GATE")" 'refs/heads/main'
 assert_eq "nothing relies on the event's base commit, which can be old" "$(yq '.jobs["tested-image"] | .. | select(tag == "!!str") | select(test("base.sha"))' "$GATE")" ""
 
+# A record that cannot be signed is shown red but must not stop promotion, and a
+# job that hits its own limit cancels the run regardless.
+assert_eq "a failed record job does not fail the run" "$(yq '.jobs.record.continue-on-error' "$E2E")" "true"
+assert_eq "a hanging record fails its step before the job limit" \
+  "$(yq '[.jobs.record.steps[] | select(.id == "digests") | .timeout-minutes < 10] | .[0]' "$E2E")" "true"
+assert_eq "what could be recorded is signed even after a failure" \
+  "$(yq '.jobs.record.steps[] | select((.uses // "") | test("actions/attest")) | .if | test("!cancelled\(\)")' "$E2E")" "true"
+
+# The release bot refuses a chart bump on any failed or cancelled check.
+assert_eq "no tested-image run is cancelled by a newer one" "$(yq 'has("concurrency")' "$GATE")" "false"
+assert_eq "the charts are rendered without a token" \
+  "$(yq '.jobs["tested-image"].steps[] | select((.run // "") | test("tested-image.sh render")) | (.env // {}) | to_entries | map(select(.value | test("token|secrets"))) | length' "$GATE")" "0"
+assert_eq "the token reaches only the step that renders nothing" \
+  "$(yq '[.jobs["tested-image"].steps[] | select(.env.GH_TOKEN) | .run | test("tested-image.sh verify")] | join(",")' "$GATE")" "true"
+for workflow in "$GATE" "$E2E"; do
+  assert_eq "$(basename "$workflow") renders with the helm version Argo CD bundles" \
+    "$(yq '[.jobs[].steps[] | select((.uses // "") | test("setup-helm")) | .with.version] | unique | join(",")' "$workflow")" "v4.2.1"
+done
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
