@@ -13,7 +13,9 @@
 #   gh api repos/jdwlabs/deployments/rulesets/<id> | jq . > <name>.json
 #
 # Matching is by the "id" field embedded in each export: the ruleset with that
-# id is updated in place (PUT). A file with no id is created (POST).
+# id is updated in place (PUT). A file with no id is created (POST), unless a live
+# ruleset already has its name: then an earlier run made it, and the file only
+# lacks the new id. Two files with the same id are refused.
 #
 # Every file is checked and every id is read before the first write, and any
 # problem stops the run with nothing changed. An id that GitHub answers with
@@ -23,8 +25,8 @@
 # failed read (timeout, refusal, server error, unusable answer) is ever taken
 # to mean the ruleset is missing.
 #
-# A write that fails stops the run, and the files written before it stay
-# applied. The message lists them.
+# A write that fails stops the run, and so does Ctrl-C. The files written before
+# it stay applied. The message lists them.
 #
 # --- Renaming or removing a required-check context (read this first) ---
 #
@@ -77,8 +79,9 @@ done
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-names=() files=() payloads=() methods=() endpoints=()
+names=() files=() payloads=() methods=() endpoints=() notes=()
 problems=()
+declare -A file_of_id=()
 for file in "$DIR"/*.json; do
   # An empty or truncated file would otherwise read as "has no id" and be created.
   jq -es 'length == 1 and (.[0] | type == "object"
@@ -91,11 +94,18 @@ for file in "$DIR"/*.json; do
   # Strip read-only fields the API rejects or ignores on write.
   payload=$(jq 'del(.id, .node_id, .source, .source_type, .created_at, .updated_at, .current_user_can_bypass, ._links)' "$file")
 
-  method="POST"; endpoint="repos/$REPO/rulesets"
+  method="POST"; endpoint="repos/$REPO/rulesets"; note=""
   if [ -n "$id" ]; then
+    if [ -n "${file_of_id[$id]:-}" ]; then
+      die "${file##*/} and ${file_of_id[$id]} both have the id $id, so one would overwrite the other. Nothing was changed."
+    fi
+    file_of_id[$id]=${file##*/}
     if live=$(gh api "repos/$REPO/rulesets/$id" 2>"$work/err"); then
       if printf '%s' "$live" | jq -es --argjson id "$id" 'length == 1 and .[0].id == $id' >/dev/null 2>&1; then
         method="PUT"; endpoint="repos/$REPO/rulesets/$id"
+        live_name=$(printf '%s' "$live" | jq -r '.name // ""')
+        # Legitimate, but also what a wrong id in the file looks like.
+        [ "$live_name" = "$name" ] || note=", RENAMES the live ruleset \"$live_name\""
       else
         problems+=("${file##*/}: reading ruleset $id succeeded but the answer is empty or is not that ruleset")
       fi
@@ -109,8 +119,20 @@ for file in "$DIR"/*.json; do
   fi
 
   names+=("$name"); files+=("${file##*/}"); payloads+=("$payload")
-  methods+=("$method"); endpoints+=("$endpoint")
+  methods+=("$method"); endpoints+=("$endpoint"); notes+=("$note")
 done
+
+if [[ " ${methods[*]} " == *" POST "* ]]; then
+  if live_names=$(gh api --paginate "repos/$REPO/rulesets?includes_parents=false&per_page=100" --jq '.[].name' 2>"$work/err"); then
+    for i in "${!files[@]}"; do
+      if [ "${methods[$i]}" = POST ] && grep -qxF -- "${names[$i]}" <<<"$live_names"; then
+        problems+=("${files[$i]}: a live ruleset named \"${names[$i]}\" exists already. Export it, so that the file carries its id")
+      fi
+    done
+  else
+    problems+=("could not list the live rulesets, which is needed before one is created: $(cat "$work/err")")
+  fi
+fi
 
 if [ ${#problems[@]} -gt 0 ]; then
   printf 'apply.sh: %s\n' "${problems[@]}" >&2
@@ -118,18 +140,23 @@ if [ ${#problems[@]} -gt 0 ]; then
 fi
 
 applied=()
+writing=""
+trap 'die "interrupted${writing:+ during $writing; check that one on GitHub}. Applied before it: ${applied[*]:-none}"' INT TERM HUP
 for i in "${!files[@]}"; do
-  summary="${methods[$i]} ${endpoints[$i]}  (${names[$i]} from ${files[$i]})"
+  summary="${methods[$i]} ${endpoints[$i]}  (${names[$i]} from ${files[$i]}${notes[$i]})"
   if [ "$DRY_RUN" = yes ]; then
     echo "would $summary"
     continue
   fi
+  writing=$summary
   if ! printf '%s' "${payloads[$i]}" | gh api -X "${methods[$i]}" "${endpoints[$i]}" --input - >/dev/null; then
     # A timed-out write may still have reached GitHub, so this one is unknown.
     die "write failed: $summary. Check it on GitHub before re-running. Applied before it: ${applied[*]:-none}"
   fi
   echo "$summary"
   applied+=("${files[$i]}")
+  writing=""
+  [ "${methods[$i]}" = PUT ] || echo "  ${files[$i]} has no id or an old one: export this ruleset now, before the next run"
 done
 
 echo "done: ${#files[@]} ruleset file(s) processed for $REPO"

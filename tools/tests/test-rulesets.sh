@@ -30,6 +30,9 @@ for f in "$DIR"/*.json; do
   if jq -e '.id | type == "number"' "$f" >/dev/null 2>&1; then ok "$(basename "$f") has an id"; else no "$(basename "$f") has an id" "no numeric .id"; fi
 done
 
+# Two files with one id would overwrite each other's ruleset.
+assert_eq "every id is used by one file only" "$(jq -s '[.[].id] | group_by(.) | map(select(length > 1) | .[0]) | @json' -r "$DIR"/*.json)" "[]"
+
 assert_eq "e2e ruleset: name" "$(jq -r '.name' "$E2E" 2>/dev/null)" "E2E Test Branches"
 assert_eq "e2e ruleset: targets branches" "$(jq -r '.target' "$E2E" 2>/dev/null)" "branch"
 assert_eq "e2e ruleset: enforced, not evaluate-only" "$(jq -r '.enforcement' "$E2E" 2>/dev/null)" "active"
