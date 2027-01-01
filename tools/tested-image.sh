@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Ties a prd image to a passing test run on non.
 #
+#   settle
+#     Run in each test job just before its suite. Waits until the tested commit
+#     is old enough for non to have rolled it out, and reports the start time.
 #   record <targets-file> <checksums-out>
 #     Run in the E2E workflow after the tests. Writes "<hex digest>  <repo>" for
 #     every image it can show non ran, for the workflow to sign.
@@ -17,6 +20,7 @@
 # this one in a way that cannot be reproduced is refused, not guessed at.
 #
 # Env: record: UI_PASSED=true when the browser suite passed
+#              API_STARTED, UI_STARTED: what each suite's settle step reported
 #      verify: REPO, GH_TOKEN
 set -euo pipefail
 
@@ -27,6 +31,10 @@ DIGEST_RE='@(sha256:[0-9a-f]{64})$'
 TENANT=jdwlabs
 PRD_NS=jdwlabs-prd
 NON_NS=jdwlabs-non
+# Seconds for Argo CD to sync a commit and for the new pods to replace the old.
+ROLLOUT_MARGIN=600
+# How far back another build of the same version could still be running.
+REUSE_WINDOW=$((30 * 24 * 3600))
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -212,32 +220,82 @@ non_images() { # <rev> <chart>
   [ "$found" -eq 1 ] || cannot "no app on non deploys ${2}."
 }
 
-# The commit time since which non has rendered exactly this image. Lines that
-# changed around it say nothing: only the rendered reference counts. A commit
-# that cannot be rendered never reached non, so it is stepped over.
-on_non_since() { # <chart> <image>
-  local sha time since=""
-  git log --format='%H %ct' HEAD -- argocd "charts/$1" charts/common > "$WORK/moves"
+# Prints the commit time since which non has rendered exactly <image>. Fails
+# with status 2 when non rendered another reference of the same version shortly
+# before: old pods could still serve it, and the version would not tell.
+on_non_since() { # <chart> <image> <version> <images-now>
+  local sha time since="" current=1 rc
+  git log --format='%H %ct' HEAD -- argocd "charts/$1" charts/common > "$WORK/moves" || return 1
   while read -r sha time; do
-    non_images "$sha" "$1" > "$WORK/then" 2> /dev/null < /dev/null || continue
-    awk '{ print $1 }' "$WORK/then" | grep -qxF -- "$2" || break
-    since="$time"
+    if [ "$current" -eq 0 ] && [ "$time" -lt $((since - REUSE_WINDOW)) ]; then break; fi
+    if ! non_images "$sha" "$1" > "$WORK/then" 2> /dev/null < /dev/null; then
+      # Nothing says what non ran at this commit, so the clock starts after it.
+      current=0
+      [ -n "$since" ] || return 1
+      continue
+    fi
+    rc=0
+    awk -v version="$3" '
+      NR == FNR { now[$1] = 1; next }
+      !($1 in now) {
+        ref = $1; sub(/@.*/, "", ref); sub(/.*\//, "", ref)
+        # A reference without a tag could be any version.
+        if (!sub(/.*:/, "", ref) || ref == version) exit 2
+      }' "$4" "$WORK/then" || rc=$?
+    [ "$rc" -eq 0 ] || return "$rc"
+    [ "$current" -eq 1 ] || continue
+    rc=0
+    awk -v image="$2" '$1 == image { found = 1 } END { exit !found }' "$WORK/then" || rc=$?
+    case "$rc" in
+      0) since="$time" ;;
+      1) current=0 ;;
+      *) return 1 ;;
+    esac
+    [ -n "$since" ] || return 1
   done < "$WORK/moves"
   printf '%s' "$since"
 }
 
-# Echoes the digest non pulled for <image>, or explains why that cannot be known.
-digest_on_non() { # <chart> <image> <pull-policy> <version>
-  local chart="$1" image="$2" policy="$3" version="$4"
-  local repo tag digest hub pushed changed
+# When the first of the suites that ran began.
+tests_started() {
+  local t first=""
+  for t in "${API_STARTED:-}" "${UI_STARTED:-}"; do
+    [[ "$t" =~ ^[0-9]+$ ]] || continue
+    if [ -z "$first" ] || [ "$t" -lt "$first" ]; then first="$t"; fi
+  done
+  printf '%s' "$first"
+}
+
+# Echoes the digest non ran for <image>, or explains why that cannot be known.
+digest_on_non() { # <chart> <image> <pull-policy> <version> <images-now>
+  local chart="$1" image="$2" policy="$3" version="$4" now="$5"
+  local ref repo tag digest="" hub pushed="" since started rc=0
+
+  ref="${image%@*}"
+  repo=$(repository_of "$image")
+  tag="${ref#"$repo":}"
+  [ "$tag" = "$version" ] || { skip "$chart" "renders ${image}, but the run waited for ${version}." >&2; return 1; }
+
+  since=$(on_non_since "$chart" "$image" "$version" "$now") || rc=$?
+  if [ "$rc" -eq 2 ]; then
+    skip "$chart" "non recently ran another reference of version ${version}, and the served version cannot tell them apart. Release a new version." >&2
+    return 1
+  fi
+  if [ "$rc" -ne 0 ] || [ -z "$since" ]; then
+    skip "$chart" "could not tell since when non renders ${image}." >&2
+    return 1
+  fi
+  started=$(tests_started)
+  [ -n "$started" ] || { skip "$chart" "the run did not say when its tests started." >&2; return 1; }
+  if [ $((since + ROLLOUT_MARGIN)) -gt "$started" ]; then
+    skip "$chart" "non moved to ${image} less than ${ROLLOUT_MARGIN}s before the tests started, so they may have reached the old pods." >&2
+    return 1
+  fi
 
   if [[ "$image" =~ $DIGEST_RE ]]; then
     printf '%s' "${BASH_REMATCH[1]}"
     return 0
   fi
-  repo=$(repository_of "$image")
-  tag="${image#"$repo":}"
-  [ "$tag" = "$version" ] || { skip "$chart" "renders ${image}, but the run waited for ${version}." >&2; return 1; }
   [ "$policy" = Always ] || { skip "$chart" "pull policy is ${policy}, so a node may run an older build of ${tag}." >&2; return 1; }
   [[ "$repo" =~ ^[a-z0-9_-]+/[a-z0-9._-]+$ ]] || { skip "$chart" "${repo} is not a Docker Hub repository." >&2; return 1; }
 
@@ -253,12 +311,23 @@ digest_on_non() { # <chart> <image> <pull-policy> <version>
   fi
   [ "$(jq -r .digest <<< "$hub")" = "$digest" ] ||
     { skip "$chart" "${image} moved while it was being read." >&2; return 1; }
-  changed=$(on_non_since "$chart" "$image")
-  if [ -z "$changed" ] || [ "$pushed" -ge "$changed" ]; then
+  if [ "$pushed" -ge "$since" ]; then
     skip "$chart" "${image} was pushed after the commit that moved non to it, so non may run other content." >&2
     return 1
   fi
   printf '%s' "$digest"
+}
+
+settle() {
+  local committed wait
+  : "${GITHUB_OUTPUT:?}"
+  committed=$(git log -1 --format=%ct HEAD)
+  wait=$((committed + ROLLOUT_MARGIN - $(date +%s)))
+  if [ "$wait" -gt 0 ]; then
+    echo "Waiting ${wait}s for non to finish rolling out."
+    sleep "$wait"
+  fi
+  echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
 }
 
 record() {
@@ -284,8 +353,9 @@ record() {
       failed=1
       continue
     fi
+    cp "$WORK/images-$chart" "$WORK/images-now"
     while read -r image policy; do
-      digest=$(digest_on_non "$chart" "$image" "$policy" "$version" < /dev/null) || continue
+      digest=$(digest_on_non "$chart" "$image" "$policy" "$version" "$WORK/images-now" < /dev/null) || continue
       printf '%s  %s\n' "${digest#sha256:}" "$(repository_of "$image")" >> "$out"
       echo "[$chart] tested on non: $(repository_of "$image")@${digest}"
     done < "$WORK/images-$chart"
@@ -388,7 +458,7 @@ verify() {
     elif recorded "$(repository_of "$image")" "$digest" < /dev/null; then
       echo "[$chart] ${image}: passed the tests on non."
     else
-      echo "::error::[$chart] ${image} has no record of passing the tests on non. Deploy exactly this image to non, let the E2E workflow pass on main, then re-run this job."
+      echo "::error::[$chart] ${image} has no record of passing the tests on non. Deploy exactly this image to non, under a version non has not run with another image, let the E2E workflow pass on main, then re-run this job."
       failed=1
     fi
   done < "$1"
@@ -396,11 +466,11 @@ verify() {
 }
 
 usage() {
-  echo "usage: $(basename "$0") record <targets> <out> | render <base> <head> <list> | verify <list>" >&2
+  echo "usage: $(basename "$0") settle | record <targets> <out> | render <base> <head> <list> | verify <list>" >&2
   exit 2
 }
 
 case "${1:-}:$#" in
-  record:3 | render:4 | verify:2) "$@" ;;
+  settle:1 | record:3 | render:4 | verify:2) "$@" ;;
   *) usage ;;
 esac
