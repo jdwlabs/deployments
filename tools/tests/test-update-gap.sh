@@ -19,18 +19,12 @@ drain_seconds() {
   esac
 }
 
-# The frontends do not run in prd with the wait yet.
-prd_pending="authui container rolesui usersui"
-
 for values in "${ROOT}"/charts/*/values-non.yaml "${ROOT}"/charts/*/values-prd.yaml; do
   dir=$(dirname "$values")
   chart=$(basename "$dir")
   [ -f "${dir}/templates/deployment.yaml" ] || continue
   env=$(basename "$values" .yaml)
   env=${env#values-}
-  if [ "$env" = prd ] && [[ " ${prd_pending} " == *" ${chart} "* ]]; then
-    continue
-  fi
   if ! spec=$(helm template "jdwlabs-${chart}-${env}" "$dir" -f "${dir}/values.yaml" -f "$values" |
     yq 'select(.kind == "Deployment") | .spec.template.spec') || [ -z "$spec" ]; then
     no "${chart} ${env}: renders a Deployment" "render failed or produced none"
