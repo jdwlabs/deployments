@@ -9,18 +9,15 @@ Deploys `identity-service`, the Go half of the `usersrole` split that serves the
 `/auth`, `/api/users` and `/api/roles` operations against the same `auth` schema
 the JVM service uses.
 
-## Routing is off
+## Routing
 
-`ingress.enabled` is `false` in every environment. The workload runs, is
-scraped and proves itself healthy while taking no user traffic; `usersrole`
-still serves every request. Turning routing on is a separate change so that it
-is small enough to read and to revert.
-
-When it lands it will not need a hostname of its own: the frontends resolve
-every API group through one `AUTH_BASE_URL`, so this chart claims its paths on
-the `usersrole` hostname through `ingress.rules` in the
-[`common` library chart](../common/README.md), and the Gateway prefers the more
-specific match.
+identity-service shares the `usersrole` hostname: it claims path prefixes
+through `ingress.rules` in the
+[`common` library chart](../common/README.md), the Gateway prefers the more
+specific match, and `usersrole` keeps every path nothing else claims. The test
+values claim `/api/users` and `/api/roles`; production follows with step 2 of the
+[cutover runbook](../../docs/usersrole-cutover.md), which has its gates and
+checks. `/auth` stays on `usersrole`.
 
 ## Shared with usersrole, on purpose
 

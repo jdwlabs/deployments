@@ -26,7 +26,7 @@ deploy is coupled to any step.
 | Tenant appset uses ServerSideDiff with no HTTPRoute ignores, so `matches` reach the cluster | done (platform #464) | done |
 | App has `prune: true`, so reverting `ingress` deletes the route | yes | yes |
 | The running Go image sends the JVM's `Cache-Control: no-store`, HSTS and `X-XSS-Protection` headers (apps #306), checked on the service before its route merges | not required | done (0.0.16) |
-| Before step 2: the running identity-service checks the current password on account updates | step 2 already live; the check arrives with its release | required |
+| Before step 2: the running identity-service checks the current password on account updates | step 2 already live; the check arrives with its release | done 2027-01-01 (0.0.21, see the step 2 gates) |
 
 Why the issuer origin has `:443`: the JVM builds `iss` and `aud` from the
 forwarded request URL, and the gateway sets `X-Forwarded-Port`, so every token
@@ -34,6 +34,40 @@ reads `https://usersrole.<env>.jdwlabs.com:443/auth/authenticate`. The Go
 verifiers compare exactly. Without the port they refuse every JVM token with
 401 (proven in non pre-flight). The JVM does not check `iss` at all, which is
 how this stayed hidden.
+
+## Step 2 in production: gates
+
+State on 2027-01-01. Do not merge the production route while any gate is open.
+
+| Gate | State | Evidence, or what closes it |
+|---|---|---|
+| Production identity-service checks the current password on account updates | met | The production pod runs 0.0.23, the digest pinned in `values-prd.yaml`. At the tag `identity-service-0.0.23` in `jdwlabs/apps`, `updateUser` calls `confirmCurrentPassword` before it writes, and `update_password_test.go` covers it. Not exercised by a signed-in request in production. |
+| 48-hour production soak of step 1 | met, latency not compared | 164 hours from 2026-12-26 01:19 UTC, see [step 1 soak evidence](#step-1-soak-evidence). |
+| Step 2 verified on the test site | met | Seven days of metrics show no 5xx on `/api/users` or `/api/roles` and no identity-service restart; the route is accepted; the current pod's log has no `did not verify` and no error. The parity suite run of 2027-01-01 matched 33 of 33 operations. |
+| identity-service reads the caller's current roles from the database for every request to these paths | met | 0.0.23 has it. On the test site on 2027-01-01, 33 of 33 operations matched usersrole, and a role taken from or given back to a signed-in user counted on the next request, on all 10 write operations and when granting `ADMIN`. Production runs 0.0.23 since 2027-01-01 22:50 UTC, without traffic on these paths. Check these gates again if production gets a newer version first. |
+| A real production sign-in is seen to work on the running versions | **open** | A person signs in on production and records the date and versions here. |
+| Production identity-service waits before stopping an old pod, as the test site does | met | `preStopSleepSeconds: 10` is rolled out since 2027-01-01 22:24 UTC. It has one replica, so an update without the wait could drop requests on these paths. |
+| An ingress probe for `/api/users` is ready to merge right after the route | met | https://github.com/jdwlabs/platform/pull/708 is reviewed and waits. Merge it after the route is live; before that it would fire. For the undo see [Rollback](#rollback). |
+| The service's database user may lock the role table in production | met | It needs `UPDATE` on `auth.users_roles`. `has_table_privilege` answered yes in production on 2027-01-01. |
+
+### Step 1 soak evidence
+
+Read on 2027-01-01 from Prometheus and Loki, over 2026-12-26 01:19 UTC onward
+(164 hours):
+
+- profile-service 5xx: none, in the counters and in the request logs
+- restarts of profile-service, identity-service and usersrole: 0
+- the deployment never had zero available replicas, and the ingress probe for
+  `/api/profiles` never failed
+- `a presented token did not verify`: one line, 2026-12-29, a malformed token
+  from a `curl` client. Not an expiry, issuer, audience or signature error
+- successful signed-in requests were few: a profile list, a profile read and an
+  address added and deleted. No profile update appears
+- route and `ClientSettingsPolicy` accepted
+- latency: **not compared**. There is too little traffic, and no usersrole
+  figure for these paths in the same window
+- profile-service changed version during the window; the running 0.0.22
+  started on 2026-12-31
 
 ## Steps
 
@@ -79,7 +113,26 @@ hostnames attaches to every host on the listener.
    `platform-e2e` does not prove a backend step: it mocks every backend call
    (`sign-in-as.ts`, `page.route`).
 
-### Parity harness (non)
+### Parity suite (non, all operations)
+
+The comparison of all 33 operations, including 16 on `/api/users` and
+`/api/roles`, is the `parity` project of `apps/e2e/platform-live-e2e` in
+`jdwlabs/apps`: the test is `src/suites/parity/contract.parity.ts`, the steps
+and the comparison are in `src/harness/parity/`. It refuses production.
+
+```sh
+# E2E_PROFILE: a non profile that allows throwaway users
+# E2E_ADMIN_EMAIL, E2E_ADMIN_PASSWORD: a test-site admin
+# E2E_PARITY_JVM_URL, E2E_PARITY_GO_IDENTITY_URL, E2E_PARITY_GO_PROFILE_URL:
+#   one address per backend, for example port-forwards
+npx nx parity platform-live-e2e
+```
+
+It ignores ids, timestamps and list order, treats an embedded `profile` and a
+`profileId` as equal, compares birthdates by date and token claims by name. It
+does not compare headers or role paging.
+
+### Parity harness (non, profiles and load)
 
 `tools/cutover-parity.py` runs every profile operation twice, once per
 backend, each with a fresh throwaway user it registers through the JVM, and
@@ -98,7 +151,8 @@ python3 tools/cutover-parity.py --via-gateway 18443 \
 After the step, pass the public hostname as the second backend, too. Both
 columns should then read Go.
 
-Known, accepted differences (JVM → Go):
+Known, accepted differences (JVM → Go). Those about rights and accounts that
+last until the token expires are about profile-service only:
 
 - `birthdate` is `1990-01-02T00:00:00.000Z` → `1990-01-02`. The Go form is the
   correct one: the profile page's `MomentDateAdapter` reads the JVM form as a
@@ -107,13 +161,13 @@ Known, accepted differences (JVM → Go):
 - Reading your own profile right after deleting it, with a token that still
   carries its `profile_id`: 403 → 404. Go authorises from the claim, finds
   nothing and says so.
-- Go takes roles from the token; the JVM reads them again on every request. A
-  user whose `ADMIN` role is revoked keeps admin access to profiles until the
+- profile-service takes roles from the token; the JVM reads them again on every
+  request. A user whose `ADMIN` role is revoked keeps admin access to profiles until the
   token expires, up to two hours. The reverse holds too: a user newly granted
-  `ADMIN` gets 403 from Go until they sign in again.
+  `ADMIN` gets 403 from profile-service until they sign in again.
 - The JVM looks the user up by email on every request, so a user who is deleted
-  or changes their email gets 401 at once. Go accepts their token until it
-  expires, up to two hours, a deleted admin's included.
+  or changes their email gets 401 at once. profile-service accepts their token
+  until it expires, up to two hours, a deleted admin's included.
 - A non-admin who deletes and recreates their profile gets 403 on calls that
   name the profile id (the profile, its addresses and its icon) until they sign
   in again, because the token still carries the old `profile_id`.
@@ -122,6 +176,19 @@ Known, accepted differences (JVM → Go):
   answers 400.
 - The JVM before 1.3.11 accepts requests from any website. Go accepts only
   `https://*.jdwlabs.com`, which covers every prd frontend.
+
+On `/api/users` and `/api/roles`, identity-service reads the caller's current
+roles from the database for every request. It differs from usersrole like this:
+
+- The caller is found by user id; usersrole finds them by email address.
+- An account that is not `ACTIVE` gets 401.
+- If the database cannot be read the answer is 500; usersrole answers 401.
+- A change that cannot get its lock within 2 seconds answers 500 and saves
+  nothing. Retry it once before treating it as a reason to roll back.
+- A user carries `profileId`, not an embedded `profile` object. The deployed
+  frontends handle both; any other client that reads `.profile` does not.
+- The role list is paged, 100 by default and 500 at most, and a `page` that is
+  not a number gets 400. usersrole ignores paging.
 
 A Go route with `maxBodySize` set also renders a `ClientSettingsPolicy`. The
 gateway applies the body limit of the route that matched, so without it an icon
@@ -168,7 +235,64 @@ rest, then delete it from the account page.
 Pass: every `/api/profiles` request is 2xx (a 404 is normal only before a
 profile exists) and there is no CORS error in the console.
 
-### Checks an agent runs after the merge
+### Signed-in check for step 2 (prd)
+
+A person with `ADMIN` does this on `https://container.prd.jdwlabs.com` right
+after the merge, signed in fresh, with the network tab open:
+
+1. Open the account menu, then the account page.
+2. Open the users list, then one user.
+3. Open the roles list, then one role.
+4. Create a role named for this check, then edit its description.
+5. Create a user with a throwaway address.
+6. Under **Roles**, grant the new role to that user and revoke it, once through
+   *assign roles* and once through *assign users*.
+7. Edit the throwaway user, giving your own current password.
+8. Delete the throwaway user and the role.
+
+Pass: every step completes, every `/api/users` and `/api/roles` request in the
+network tab is 2xx, and the console shows no CORS error. Anything else is a
+fail: revert.
+
+### Checks an agent runs after the step 2 merge
+
+Before the merge and again after it, without signing in:
+
+```sh
+h=https://usersrole.prd.jdwlabs.com
+for p in /api/users /api/roles /actuator/health; do
+  echo "== $p"
+  curl -s -o /dev/null -D - -w '%{http_code}\n' "$h$p" |
+    grep -iE '^access-denied-reason|^[0-9]{3}'
+done
+```
+
+Pass after the merge: `/api/users` and `/api/roles` answer 401 with **one**
+`access-denied-reason`, and `/actuator/health` answers 200. Before the merge
+the two paths send the header twice.
+
+```sh
+kubectl -n jdwlabs-prd logs -l app.kubernetes.io/instance=jdwlabs-identity-service-prd \
+  --prefix --tail=-1 --since=1h |
+  grep -E '/api/(users|roles)|did not verify|"level":"(WARN|ERROR)"'
+kubectl -n jdwlabs-prd get pods -l app.kubernetes.io/instance=jdwlabs-identity-service-prd
+```
+
+Pass: request lines for both paths, no `did not verify` other than for expiry or
+your own probes, no `"level":"ERROR"`, no restart.
+
+```promql
+sum by (pod, method, uri, status) (max_over_time(http_server_requests_seconds_count{namespace="jdwlabs-prd",container="identity-service",uri!~"/actuator.*"}[48h]))
+sum by (pod, method, uri, status) (max_over_time(http_server_requests_seconds_count{namespace="jdwlabs-prd",container="identity-service",status=~"5.."}[48h]))
+```
+
+Set the window to the time since the merge. Pass: the first shows the moved
+`uri`s after the signed-in check, and the second returns nothing.
+
+The production latency of these paths is not measured: the load harness covers
+profiles only.
+
+### Checks an agent runs after the step 1 merge
 
 Read every pod's log, not one picked by `deploy/`. `--tail=-1` is needed,
 because a label selector otherwise returns ten lines per pod:
@@ -273,6 +397,16 @@ Revert the step's PR. ArgoCD prunes the Go route within one sync, and the JVM's
 catch-all takes the path back. Tokens are interchangeable in both directions
 because the issuer origin matches, so nobody is signed out.
 
+The production route of step 2 has a PR of its own that touches nothing but
+`charts/identity-service/values-prd.yaml`, so its revert cannot conflict with
+the records in this file. In this order:
+
+1. Revert the route. This is what brings the paths back; wait for nothing else.
+2. The path probe now meets the JVM and fires a critical alert after about five
+   minutes. Silence it, naming the rollback.
+3. Revert the probe in `jdwlabs/platform`. A probe that disappears raises
+   `IngressPathProbeStale` for up to an hour, which the silence has to cover.
+
 Rehearsed in non on step 1 (#262, re-applied by #263): the JVM answered
 `/api/profiles` again 6s after the revert merged.
 
@@ -301,5 +435,6 @@ Baseline, 24h max of `container_memory_working_set_bytes` on 2026-09-23:
 | Step | env | Live | Verified | Rolled back |
 |---|---|---|---|---|
 | 1 | non | 2026-09-23 (#261) | 2026-12-24: 7 days of metrics show no 5xx on the moved paths, 401s only from unauthenticated probes, no `did not verify` in its current logs | rehearsed, 6s (#262) |
-| 1 | prd | | | |
-| 2 | non | 2026-10-13 (#266) | | |
+| 1 | prd | 2026-12-26 (#369) | 2027-01-01: see step 1 soak evidence; latency not compared | not rolled back |
+| 2 | non | 2026-10-13 (#266) | 2027-01-01: see the step 2 gates | |
+| 2 | prd | | | |
