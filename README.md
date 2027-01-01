@@ -110,12 +110,13 @@ also matches `/`, so CI rejects a deeper one.
 Reverting a declared change is a change of its own and needs a new line, so an
 urgent rollback must include it. `git revert` also takes out the line the
 original change added; putting back that same text alone is not a new line. For
-a move of `prd/usersrole` out of `jdwlabs-prd`:
+a move of `prd/usersrole-prd` out of `jdwlabs-prd`:
 
 ```sh
-git revert --no-commit <commit>
-git checkout HEAD -- argocd/removals.txt   # keep the old line
-echo 'move prd/usersrole: roll back the namespace change' >> argocd/removals.txt
+git revert --no-commit <commit>            # may report a conflict in removals.txt
+git checkout HEAD -- argocd/removals.txt   # keep the old lines; settles that conflict
+echo 'move prd/usersrole-prd: roll back the namespace change' >> argocd/removals.txt
+git add argocd/removals.txt
 git commit
 ```
 
