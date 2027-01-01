@@ -127,6 +127,58 @@ echo '{"name":"Third"}' >"$TMP/rulesets/c.json"
 run LIST=Third -- ; check "file without an id, second run: nothing written" nonzero "" "exists already"
 
 fixtures
+echo '{"name":"Twin"}' >"$TMP/rulesets/b.json"
+echo '{"name":"Twin"}' >"$TMP/rulesets/c.json"
+run -- ; check "two files without an id, one name: nothing written" nonzero "" "would end with two rulesets"
+run -- --dry-run; check "two files without an id, one name: dry run fails too" nonzero "" "would end with two rulesets"
+echo '{"name":"Second"}' >"$TMP/rulesets/c.json"
+echo '{"id":2,"name":"Second"}' >"$TMP/rulesets/b.json"
+run READ=notfound -- --recreate-missing
+check "recreated file and file without an id, one name: nothing written" nonzero "" "would end with two rulesets"
+
+# lacks <label> <text the output must not contain>
+lacks() {
+  if printf '%s' "$OUT" | grep -qF -- "$2"; then no "$1" "output: $OUT"; else ok "$1"; fi
+}
+
+fixtures
+run READ=timeout LIST=Second -- ; check "failed read of a listed name: nothing written" nonzero "" "TLS handshake timeout"
+lacks "failed read: no claim that the name exists" "exists already"
+
+fixtures
+echo '{"id":2,"name":"third"}' >"$TMP/rulesets/b.json"
+run -- ; check "rename to a name another file keeps: nothing written" nonzero "" "would end with two rulesets"
+echo '{"name":"Fourth"}' >"$TMP/rulesets/c.json"
+echo '{"id":2,"name":"FOURTH"}' >"$TMP/rulesets/b.json"
+run -- ; check "rename to a name another file creates: nothing written" nonzero "" "would end with two rulesets"
+echo '{"id":2,"name":"Same"}' >"$TMP/rulesets/b.json"
+echo '{"id":3,"name":"same"}' >"$TMP/rulesets/c.json"
+run -- --dry-run; check "two renames to one name: dry run fails" nonzero "" "would end with two rulesets"
+echo '{"id":2,"name":"Third"}' >"$TMP/rulesets/b.json"
+echo '{"id":3,"name":"Second"}' >"$TMP/rulesets/c.json"
+run -- ; check "two files that swap names are applied" zero "$ALL_PUTS" "done: 3"
+
+fixtures
+echo '{"name":"Twin"}' >"$TMP/rulesets/b.json"
+echo '{"name":"TWIN"}' >"$TMP/rulesets/c.json"
+run -- ; check "names to create differ only in case: nothing written" nonzero "" "would end with two rulesets"
+fixtures
+echo '{"name":"Third"}' >"$TMP/rulesets/c.json"
+run LIST=THIRD -- ; check "live name differs only in case: nothing created" nonzero "" "exists already"
+
+# A jq that ends every line with CRLF, as some Windows builds do.
+mkdir "$TMP/crlf"
+# shellcheck disable=SC2016  # the stand-in expands these, not this script
+printf '#!/usr/bin/env bash\n"%s" "$@" | sed "s/\$/\\r/"\nexit "${PIPESTATUS[0]}"\n' "$(command -v jq)" >"$TMP/crlf/jq"
+chmod +x "$TMP/crlf/jq"
+crlf_path="$TMP/crlf:$TMP/bin:$PATH"
+fixtures
+run PATH="$crlf_path" -- ; check "CRLF from jq: updates by id" zero "$ALL_PUTS" "done: 3"
+lacks "CRLF from jq: no false rename" "RENAMES"
+echo '{"name":"Third"}' >"$TMP/rulesets/c.json"
+run PATH="$crlf_path" LIST=Third -- ; check "CRLF from jq: a live name is still found" nonzero "" "exists already"
+
+fixtures
 echo '{"id":2,"name":"Other"}' >"$TMP/rulesets/b.json"
 run -- --dry-run; check "another live name is shown" zero "" 'RENAMES the live ruleset "Second"'
 

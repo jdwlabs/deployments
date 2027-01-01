@@ -15,7 +15,9 @@
 # Matching is by the "id" field embedded in each export: the ruleset with that
 # id is updated in place (PUT). A file with no id is created (POST), unless a live
 # ruleset already has its name: then an earlier run made it, and the file only
-# lacks the new id. Two files with the same id are refused.
+# lacks the new id. Two files with the same id are refused. So are two files that
+# end with one name where either creates or renames. Names are compared without
+# regard to case, so that a near twin is refused too.
 #
 # Every file is checked and every id is read before the first write, and any
 # problem stops the run with nothing changed. An id that GitHub answers with
@@ -79,7 +81,7 @@ done
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-names=() files=() payloads=() methods=() endpoints=() notes=()
+names=() files=() payloads=() methods=() endpoints=() notes=() kinds=()
 problems=()
 declare -A file_of_id=()
 for file in "$DIR"/*.json; do
@@ -89,12 +91,15 @@ for file in "$DIR"/*.json; do
       and (.id == null or (.id | type == "number")))' "$file" >/dev/null 2>&1 \
     || die "${file##*/}: not a ruleset export (one JSON object with a name and, if present, a numeric id). Nothing was changed."
 
-  name=$(jq -r '.name' "$file")
-  id=$(jq -r '.id // empty' "$file")
+  # A jq that ends lines with CRLF would leave the CR on the value, and no name
+  # or id would then match what GitHub holds.
+  name=$(jq -r '.name' "$file"); name=${name%$'\r'}
+  id=$(jq -r '.id // empty' "$file"); id=${id%$'\r'}
   # Strip read-only fields the API rejects or ignores on write.
   payload=$(jq 'del(.id, .node_id, .source, .source_type, .created_at, .updated_at, .current_user_can_bypass, ._links)' "$file")
 
-  method="POST"; endpoint="repos/$REPO/rulesets"; note=""
+  method="POST"; endpoint="repos/$REPO/rulesets"; note=""; kind=""
+  [ -n "$id" ] || kind=create
   if [ -n "$id" ]; then
     if [ -n "${file_of_id[$id]:-}" ]; then
       die "${file##*/} and ${file_of_id[$id]} both have the id $id, so one would overwrite the other. Nothing was changed."
@@ -103,15 +108,18 @@ for file in "$DIR"/*.json; do
     if live=$(gh api "repos/$REPO/rulesets/$id" 2>"$work/err"); then
       if printf '%s' "$live" | jq -es --argjson id "$id" 'length == 1 and .[0].id == $id' >/dev/null 2>&1; then
         method="PUT"; endpoint="repos/$REPO/rulesets/$id"
-        live_name=$(printf '%s' "$live" | jq -r '.name // ""')
+        live_name=$(printf '%s' "$live" | jq -r '.name // ""'); live_name=${live_name%$'\r'}
         # Legitimate, but also what a wrong id in the file looks like.
-        [ "$live_name" = "$name" ] || note=", RENAMES the live ruleset \"$live_name\""
+        kind=keep
+        [ "$live_name" = "$name" ] || { kind=rename; note=", RENAMES the live ruleset \"$live_name\""; }
       else
         problems+=("${file##*/}: reading ruleset $id succeeded but the answer is empty or is not that ruleset")
       fi
     elif grep -q '(HTTP 404)' "$work/err"; then
       if [ "$RECREATE_MISSING" = no ]; then
         problems+=("${file##*/}: ruleset $id ($name) was not found (HTTP 404). It was deleted, or this gh login cannot see it. If it is really gone, --recreate-missing creates it anew under a new id")
+      else
+        kind=create
       fi
     else
       problems+=("${file##*/}: could not read ruleset $id: $(cat "$work/err")")
@@ -119,13 +127,28 @@ for file in "$DIR"/*.json; do
   fi
 
   names+=("$name"); files+=("${file##*/}"); payloads+=("$payload")
-  methods+=("$method"); endpoints+=("$endpoint"); notes+=("$note")
+  methods+=("$method"); endpoints+=("$endpoint"); notes+=("$note"); kinds+=("$kind")
 done
 
-if [[ " ${methods[*]} " == *" POST "* ]]; then
+# The live list cannot show this: the names in question do not exist yet.
+declare -A first_with_name=()
+for i in "${!files[@]}"; do
+  [ -n "${kinds[$i]}" ] || continue
+  key=${names[$i],,}
+  j=${first_with_name[$key]:-}
+  if [ -z "$j" ]; then
+    first_with_name[$key]=$i
+  elif [ "${kinds[$i]}" != keep ] || [ "${kinds[$j]}" != keep ]; then
+    problems+=("${files[$j]} and ${files[$i]} would end with two rulesets named \"${names[$i]}\"")
+  fi
+done
+
+# Only files known to create: after a failed read nothing is known about a name.
+if [[ " ${kinds[*]} " == *" create "* ]]; then
   if live_names=$(gh api --paginate "repos/$REPO/rulesets?includes_parents=false&per_page=100" --jq '.[].name' 2>"$work/err"); then
+    live_names=${live_names//$'\r\n'/$'\n'}; live_names=${live_names%$'\r'}
     for i in "${!files[@]}"; do
-      if [ "${methods[$i]}" = POST ] && grep -qxF -- "${names[$i]}" <<<"$live_names"; then
+      if [ "${kinds[$i]}" = create ] && grep -qixF -- "${names[$i]}" <<<"$live_names"; then
         problems+=("${files[$i]}: a live ruleset named \"${names[$i]}\" exists already. Export it, so that the file carries its id")
       fi
     done
