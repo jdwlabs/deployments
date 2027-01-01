@@ -361,8 +361,23 @@ that chart, its body says so, and its `tested-image` check fails. A chart whose
 The wait covers all of them at once. If one service or frontend never serves its
 version on non, the run fails and **no** chart is promoted automatically, not
 only that one. It clears once non serves the version `main` asks for and E2E has
-run again. If another chart can't wait, check it on non and dispatch
-`Promote PRD` for it by hand.
+run again.
+
+Dispatching `Promote PRD` by hand does not get around this. A record needs the
+api-gate job to pass, and that job waits for every target, so **one broken
+service on non stops new records for every chart**. With the
+[ruleset](#making-the-check-required-owner-not-applied) in place, no new image
+of any chart reaches prd until non is healthy again, an emergency fix included.
+What remains:
+
+- a [rollback](#rollback) still passes, because the image ran in prd before;
+- repair non: release a fixed version of the broken service, or revert its
+  `appVersion` bump on `main` so that non returns to the version that worked.
+  The next passing `E2E` run records every chart again, and the waiting pull
+  request passes on a re-run.
+
+A red browser run is narrower: it costs only the frontends and servicediscovery
+their records.
 
 ## What the drift check covers
 
@@ -581,7 +596,9 @@ remotes-API contract. They crossed onto the current line together, and they
 move as a set whenever that contract changes:
 
 1. Verify in non that the shell and all remotes work as a set. The browser
-   tests cover part of this, but do not block: read the `ui-live` job.
+   tests cover part of this. They do not stop the proposal, but no frontend or
+   servicediscovery gets a test record without them, so its `tested-image`
+   check fails: read the `ui-live` job.
 2. Promote the set in one coordinated window: one bot PR per app (reviewable
    independently), merged consecutively, with ArgoCD expected to converge
    within the window. Schedule in a low-traffic period.

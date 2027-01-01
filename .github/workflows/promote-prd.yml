@@ -281,7 +281,7 @@ jobs:
           GH_TOKEN: ${{ steps.bot-token.outputs.token || github.token }}
           REPO: ${{ github.repository }}
           TRIGGER_URL: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.html_url || format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
-          TRIGGER_DESC: ${{ github.event_name == 'workflow_run' && 'passing API tests against non (the browser tests do not block)' || format('manual dispatch by @{0}', github.actor) }}
+          TRIGGER_DESC: ${{ github.event_name == 'workflow_run' && 'passing API tests against non (a failed browser run does not stop this proposal, but leaves frontends and servicediscovery without a test record)' || format('manual dispatch by @{0}', github.actor) }}
           E2E_BACKED: ${{ github.event_name == 'workflow_run' }}
           UNRESOLVED: ${{ steps.candidates.outputs.unresolved }}
         run: |
