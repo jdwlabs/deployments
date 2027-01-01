@@ -163,8 +163,8 @@ GATE="${ROOT}/.github/workflows/tested-image.yml"
 assert_eq "the required check context is tested-image" "$(yq -o=json -I=0 '.jobs | keys' "$GATE")" '["tested-image"]'
 assert_eq "the check runs main's copy of the workflow" "$(yq -o=json -I=0 '.on | keys' "$GATE")" '["pull_request_target"]'
 assert_eq "the check runs on every pull request to main" "$(yq '.on.pull_request_target | has("paths")' "$GATE")" "false"
-# shellcheck disable=SC2016
-assert_eq "the check checks out the base, never the head"   "$(yq '.jobs["tested-image"].steps[0].with.ref' "$GATE")" '${{ github.event.pull_request.base.sha }}'
+assert_eq "the check checks out main as it is now, never the head"   "$(yq '.jobs["tested-image"].steps[0].with.ref' "$GATE")" 'refs/heads/main'
+assert_eq "nothing relies on the event's base commit, which can be old" "$(yq '.jobs["tested-image"] | .. | select(tag == "!!str") | select(test("base.sha"))' "$GATE")" ""
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

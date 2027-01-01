@@ -4,39 +4,179 @@
 #   record <targets-file> <checksums-out>
 #     Run in the E2E workflow after the tests. Writes "<hex digest>  <repo>" for
 #     every image it can show non ran, for the workflow to sign.
-#   check <base-sha> <head-sha>
-#     Run on a pull request. Fails when a commit puts an image into prd that has
-#     neither a signed record nor an earlier life as that chart's prd pin.
+#   render <base-sha> <head-sha> <list-out>
+#     Run on a pull request, without a token. Lists every image the pull request
+#     puts into prd as "<chart> <image> <ran-in-prd: yes|no>".
+#   verify <list>
+#     Fails when a listed image has neither a signed record nor an earlier life
+#     as that chart's prd pin.
 #
-# Both render the charts, so an image that arrives through base values, a
-# template or a new app is seen like a values-prd.yaml edit.
+# Charts are rendered the way the tenant's ArgoCD ApplicationSet does it, so an
+# image that arrives through base values, a template or a new app is seen like a
+# values-prd.yaml edit. Anything that would make ArgoCD's render differ from
+# this one in a way that cannot be reproduced is refused, not guessed at.
 #
 # Env: record: UI_PASSED=true when the browser suite passed
-#      check:  REPO, GH_TOKEN
+#      verify: REPO, GH_TOKEN
 set -euo pipefail
 
 TOOLS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PREDICATE_TYPE="https://jdwlabs.com/attestations/tested-on-non/v1"
 DIGEST_RE='@(sha256:[0-9a-f]{64})$'
+# The ApplicationSet's release name is "<tenant>-<app name>".
+TENANT=jdwlabs
+PRD_NS=jdwlabs-prd
+NON_NS=jdwlabs-non
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
-# Prints "<image> <pull policy>" for every container a chart renders. Helm test
-# pods are left out: ArgoCD never runs them. The chart may come from a pull
-# request, so helm gets no token.
-render() { # <tree> <chart-path> <values-file>...
-  local tree="$1" chart="$2" f
-  shift 2
-  local -a args=()
-  for f in "$@"; do args+=(-f "$chart/$f"); done
+cannot() { echo "::error::cannot be judged: $*" >&2; return 1; }
+
+# ------------------------------------------------------------------ trees ----
+
+# Writes the charts and app lists of <rev> under $WORK/tree/<rev>, byte for byte
+# as committed. A checkout or an archive would let the commit's own attributes
+# drop or rewrite files.
+materialize() { # <rev>
+  local dir="$WORK/tree/$1" meta path mode type sha
+  [ ! -f "$dir.ok" ] || return 0
+  rm -rf "$dir"
+  mkdir -p "$dir"
+  git ls-tree -r -z --full-tree "$1" > "$WORK/entries" || return 1
+  while IFS=$'\t' read -r -d '' meta path; do
+    read -r mode type sha <<< "$meta"
+    if [ "${path##*/}" = .gitattributes ] &&
+      git cat-file blob "$sha" | grep -qE '(^|[[:space:]])(filter|ident|working-tree-encoding)([[:space:]=]|$)'; then
+      cannot "${path} changes file content on checkout."
+      return 1
+    fi
+    case "$path" in argocd/* | charts/*) ;; *) continue ;; esac
+    # Symlinks and submodules lead ArgoCD to content that is not read here.
+    if [ "$type" != blob ] || [[ "$mode" != 100644 && "$mode" != 100755 ]]; then
+      cannot "${path} is a symlink or a submodule."
+      return 1
+    fi
+    case "/$path/" in */../*) cannot "${path} has a '..' segment."; return 1 ;; esac
+    mkdir -p "$dir/${path%/*}"
+    git cat-file blob "$sha" > "$dir/$path" || return 1
+  done < "$WORK/entries"
+  : > "$dir.ok"
+}
+
+# Prints "<name>\t<namespace>\t<chart-path>\t<value files>" for every app of
+# every file the ApplicationSet reads. Its "*" matches "/" too.
+apps_of() { # <tree>
+  local tree="$1" file
+  while read -r file; do
+    [[ "$file" == argocd/*/config.yaml ]] || continue
+    # A key beside "apps" is merged over every app's own values.
+    if [ "$(yq ea '[.] | length' "$tree/$file")" != 1 ] ||
+      ! yq -o=json 'explode(.)' "$tree/$file" > "$WORK/config.json" ||
+      ! jq -r '
+        def text($re): type == "string" and test($re);
+        if type == "object" and keys == ["apps"] and (.apps | type == "array") and all(.apps[];
+          type == "object"
+          and (keys - ["chartPath", "name", "namespace", "syncWave", "valueFiles"] == [])
+          and (.name | text("^[a-z0-9-]+$"))
+          and (.namespace | text("^[a-z0-9-]+$"))
+          and (.chartPath | text("^charts/[a-z0-9-]+$"))
+          and (.valueFiles | type == "array" and length > 0 and all(text("^[A-Za-z0-9._-][A-Za-z0-9._/-]*$"))))
+        then .apps[] | [.name, .namespace, .chartPath, (.valueFiles | join(" "))] | @tsv
+        else error("unexpected shape") end' "$WORK/config.json" 2> /dev/null; then
+      cannot "${file} is not a plain list of apps."
+      return 1
+    fi
+  done < <(cd "$tree" && find argocd -type f -name config.yaml 2> /dev/null | sort)
+}
+
+# Refuses a chart whose render by ArgoCD can differ from the one made here.
+check_chart() { # <tree> <chart-path>
+  local tree="$1" chart="$2" f repo target
+  [ -f "$tree/$chart/Chart.yaml" ] || { cannot "${chart} has no Chart.yaml."; return 1; }
+  [ "$(yq '.apiVersion' "$tree/$chart/Chart.yaml")" = v2 ] || { cannot "${chart} is not an apiVersion v2 chart."; return 1; }
+  # ArgoCD renders a committed subchart as it is, and merges override files
+  # into the app's helm settings.
+  for f in "$tree/$chart"/charts "$tree/$chart"/tmpcharts* "$tree/$chart"/requirements.* "$tree/$chart"/.argocd-source*; do
+    [ ! -e "$f" ] || { cannot "${chart}/${f##*/} changes what ArgoCD renders."; return 1; }
+  done
+  for f in Chart.yaml Chart.lock; do
+    [ -f "$tree/$chart/$f" ] || continue
+    yq '(.dependencies // [])[] | .repository // "none"' "$tree/$chart/$f" > "$WORK/deps-${chart//\//_}-$f" || return 1
+    while read -r repo; do
+      [[ "$repo" == file://* ]] || { cannot "${chart} depends on ${repo}, which is not a chart in this repository."; return 1; }
+      target=$(realpath -m "$tree/$chart/${repo#file://}")
+      [[ "$target" == "$tree"/charts/* ]] || { cannot "${chart} depends on a chart outside charts/."; return 1; }
+      check_chart "$tree" "${target#"$tree"/}" || return 1
+    done < "$WORK/deps-${chart//\//_}-$f"
+  done
+}
+
+# ----------------------------------------------------------------- render ----
+
+# Prints "<image> <pull policy>" for every object an app renders into a
+# namespace the filter keeps. The chart may come from a pull request, so helm
+# gets an empty environment.
+render_app() { # <tree> <name> <namespace> <chart-path> <"only"|"not"> <filter-ns> <value-file>...
+  local tree="$1" name="$2" namespace="$3" chart="$4" mode="$5" filter="$6" f path
+  shift 6
+  local -a args=() clean=(env -i "PATH=$PATH" "HOME=$WORK/home")
+  check_chart "$tree" "$chart" || return 1
+  for f in "$@"; do
+    path=$(realpath -m "$tree/$chart/$f")
+    { [[ "$path" == "$tree"/* ]] && [ -f "$path" ]; } || { cannot "${chart} has no value file ${f}."; return 1; }
+    args+=(-f "$chart/$f")
+  done
   (
-    cd "$tree"
-    env -u GH_TOKEN helm dependency build "$chart" > /dev/null
-    env -u GH_TOKEN helm template release "$chart" "${args[@]}" > "$WORK/rendered.yaml"
-  )
-  yq -N 'select(.metadata.annotations."helm.sh/hook" != "test") | .. | select(tag == "!!map" and has("image"))
-    | select(.image | tag == "!!str") | .image + " " + (.imagePullPolicy // "-")' "$WORK/rendered.yaml"
+    cd "$tree" &&
+      "${clean[@]}" helm dependency build "$chart" > /dev/null &&
+      "${clean[@]}" helm template "${TENANT}-${name}" "$chart" --namespace "$namespace" --include-crds "${args[@]}" > "$WORK/rendered.yaml"
+  ) || { cannot "helm cannot render ${chart} for ${name}."; return 1; }
+  # What the build just added would look committed to the next app of this chart.
+  rm -rf "${tree:?}/$chart/charts"
+  # Through JSON so that a repeated key counts as it does for the cluster: the
+  # last one wins.
+  yq -o=json -I=0 'explode(.)' "$WORK/rendered.yaml" > "$WORK/rendered.json" || { cannot "the render of ${name} is not YAML."; return 1; }
+  # One run over all inputs: run once per input, jq carries on after an error and
+  # exits with the status of the last one, which would drop a refused image.
+  jq -nr --arg ns "$namespace" --arg mode "$mode" --arg filter "$filter" '
+    def objects_: if .kind == "List" then .items[]? | objects_ else . end;
+    inputs | select(type == "object") | objects_
+    # ArgoCD does not run helm test pods, unless it is told to by its own hook.
+    | select((.metadata.annotations // {}) as $a
+        | ($a["helm.sh/hook"] == "test" and $a["argocd.argoproj.io/hook"] == null) | not)
+    | select(((.metadata.namespace // $ns) == $filter) == ($mode == "only"))
+    | .. | objects | select(has("image"))
+    | .imagePullPolicy as $policy
+    | .image
+    | if type == "string" then . elif type == "object" and (.reference | type) == "string" then .reference
+      # Some operators join these into an image themselves, in their own way.
+      elif type == "object" and ((.repository | type) == "string" or (.tag | type) == "string") then error("an image written as a repository and a tag")
+      else empty end
+    | if test("^[^[:space:]]+$") then "\(.) \($policy // "-")" else error("an image with white space or nothing in it") end
+  ' "$WORK/rendered.json" || { cannot "the images of ${name} cannot be read."; return 1; }
+}
+
+# Writes "<chart> <image>" for everything ArgoCD would run outside non at <rev>,
+# optionally for the apps of one chart only.
+prd_images() { # <rev> <out> [<chart>]
+  local rev="$1" out="$2" only="${3:-}" tree="$WORK/tree/$1" name namespace chart files
+  local -a list
+  materialize "$rev" || return 1
+  apps_of "$tree" > "$WORK/apps" || return 1
+  : > "$out"
+  while IFS=$'\t' read -r name namespace chart files; do
+    [ -z "$only" ] || [ "${chart##*/}" = "$only" ] || continue
+    case "$namespace" in
+      "$PRD_NS" | "$NON_NS") ;;
+      *) cannot "${name} targets the namespace ${namespace}."; return 1 ;;
+    esac
+    read -ra list <<< "$files"
+    # A non app is rendered too: an object may name another namespace itself.
+    render_app "$tree" "$name" "$namespace" "$chart" not "$NON_NS" "${list[@]}" > "$WORK/images" || return 1
+    awk -v chart="${chart##*/}" '{ print chart, $1 }' "$WORK/images" >> "$out"
+  done < "$WORK/apps"
+  sort -u -o "$out" "$out"
 }
 
 repository_of() {
@@ -48,6 +188,35 @@ repository_of() {
 # ----------------------------------------------------------------- record ----
 
 skip() { echo "::warning::[$1] no record: $2"; }
+
+# Prints what non's apps of <chart> render at <rev>.
+non_images() { # <rev> <chart>
+  local tree="$WORK/tree/$1" name namespace chart files found=0
+  local -a list
+  materialize "$1" || return 1
+  apps_of "$tree" > "$WORK/apps-$1" || return 1
+  while IFS=$'\t' read -r name namespace chart files; do
+    [[ "$namespace" == "$NON_NS" && "$chart" == "charts/$2" ]] || continue
+    read -ra list <<< "$files"
+    render_app "$tree" "$name" "$namespace" "$chart" only "$NON_NS" "${list[@]}" < /dev/null || return 1
+    found=1
+  done < "$WORK/apps-$1"
+  [ "$found" -eq 1 ] || cannot "no app on non deploys ${2}."
+}
+
+# The commit time since which non has rendered exactly this image. Lines that
+# changed around it say nothing: only the rendered reference counts. A commit
+# that cannot be rendered never reached non, so it is stepped over.
+on_non_since() { # <chart> <image>
+  local sha time since=""
+  git log --format='%H %ct' HEAD -- argocd "charts/$1" charts/common > "$WORK/moves"
+  while read -r sha time; do
+    non_images "$sha" "$1" > "$WORK/then" 2> /dev/null < /dev/null || continue
+    awk '{ print $1 }' "$WORK/then" | grep -qxF -- "$2" || break
+    since="$time"
+  done < "$WORK/moves"
+  printf '%s' "$since"
+}
 
 # Echoes the digest non pulled for <image>, or explains why that cannot be known.
 digest_on_non() { # <chart> <image> <pull-policy> <version>
@@ -76,8 +245,7 @@ digest_on_non() { # <chart> <image> <pull-policy> <version>
   fi
   [ "$(jq -r .digest <<< "$hub")" = "$digest" ] ||
     { skip "$chart" "${image} moved while it was being read." >&2; return 1; }
-  changed=$(git log -1 --format=%ct -G'^(appVersion|  tag|  repository):' -- \
-    "charts/$chart/Chart.yaml" "charts/$chart/values.yaml" "charts/$chart/values-non.yaml")
+  changed=$(on_non_since "$chart" "$image")
   if [ -z "$changed" ] || [ "$pushed" -ge "$changed" ]; then
     skip "$chart" "${image} was pushed after the commit that moved non to it, so non may run other content." >&2
     return 1
@@ -86,12 +254,14 @@ digest_on_non() { # <chart> <image> <pull-policy> <version>
 }
 
 record() {
-  local targets="$1" out="$2" chart url version image policy digest
+  local targets="$1" out="$2" chart url version image policy digest failed=0
   : > "$out"
-  bash "$TOOLS/e2e-expected-versions.sh" "$targets" non > "$WORK/expected"
+  # The valid targets are printed even when another one is not.
+  bash "$TOOLS/e2e-expected-versions.sh" "$targets" non > "$WORK/expected" || failed=1
   while read -r chart url version; do
-    # Only the API services are exercised by the gate that has already passed.
-    if [[ "$url" != */actuator/info ]] && [ "${UI_PASSED:-}" != true ]; then
+    # The gate that has already passed exercises the API services only. It never
+    # calls servicediscovery, which reports its version the way they do.
+    if { [ "$chart" = servicediscovery ] || [[ "$url" != */actuator/info ]]; } && [ "${UI_PASSED:-}" != true ]; then
       skip "$chart" "it is tested by the browser suite, which did not pass."
       continue
     fi
@@ -101,45 +271,74 @@ record() {
       skip "$chart" "non no longer serves ${version}."
       continue
     fi
-    render . "charts/$chart" values.yaml values-non.yaml > "$WORK/images"
+    if ! non_images HEAD "$chart" > "$WORK/images-$chart"; then
+      echo "::error::[$chart] no record: its chart could not be rendered."
+      failed=1
+      continue
+    fi
     while read -r image policy; do
-      digest=$(digest_on_non "$chart" "$image" "$policy" "$version") || continue
+      digest=$(digest_on_non "$chart" "$image" "$policy" "$version" < /dev/null) || continue
       printf '%s  %s\n' "${digest#sha256:}" "$(repository_of "$image")" >> "$out"
       echo "[$chart] tested on non: $(repository_of "$image")@${digest}"
-    done < "$WORK/images"
+    done < "$WORK/images-$chart"
+    sort -u -o "$out" "$out"
   done < "$WORK/expected"
-  sort -u -o "$out" "$out"
+  return "$failed"
 }
 
 # ------------------------------------------------------------------ check ----
 
-# Writes "<chart> <image>" for everything prd would run at <commit>.
-prd_images() { # <commit> <out>
-  local tree="$WORK/tree-$1" chart
-  local -a files
-  if [ ! -d "$tree" ]; then
-    mkdir "$tree"
-    git archive "$1" -- argocd charts | tar -x -C "$tree"
-  fi
-  : > "$2"
-  yq '.apps[].chartPath' "$tree/argocd/prd/config.yaml" > "$WORK/charts"
-  while read -r chart; do
-    mapfile -t files < <(CHART="$chart" yq '.apps[] | select(.chartPath == strenv(CHART)) | .valueFiles[]' "$tree/argocd/prd/config.yaml")
-    render "$tree" "$chart" "${files[@]}" > "$WORK/images"
-    awk -v chart="${chart##*/}" '{ print chart, $1 }' "$WORK/images" >> "$2"
-  done < "$WORK/charts"
-  sort -u -o "$2" "$2"
-}
-
-# Read from the base branch only, so a pull request cannot write its own past.
+# History is read from the base branch only, so a pull request cannot write its
+# own past, and an old pin counts only if the chart rendered it then: a pin that
+# another value file overrode was never run.
 ran_in_prd() { # <base> <chart> <digest>
-  local sha tag file="charts/$2/values-prd.yaml"
+  local sha file="charts/$2/values-prd.yaml"
   git log --format=%H "$1" -- "$file" > "$WORK/history"
   while read -r sha; do
-    tag=$(git show "$sha:$file" 2>/dev/null | yq '.image.tag // ""') || continue
-    [[ "$tag" != *"@$3" ]] || return 0
+    git show "$sha:$file" 2> /dev/null | grep -F -- "@$3" > /dev/null || continue
+    prd_images "$sha" "$WORK/then" "$2" < /dev/null 2> /dev/null || continue
+    awk -v chart="$2" -v suffix="@$3" '$1 == chart && index($2, suffix) { found = 1 } END { exit !found }' "$WORK/then" && return 0
   done < "$WORK/history"
   return 1
+}
+
+# Appends to $WORK/new what prd runs at <after> and did not at <before>.
+new_images() { # <before> <after>
+  # A base that cannot be rendered is what a repair starts from. Everything in
+  # the result then has to be justified.
+  if ! prd_images "$1" "$WORK/before"; then
+    echo "::warning::${1} cannot be rendered, so every image after it counts as new."
+    : > "$WORK/before"
+  fi
+  prd_images "$2" "$WORK/after" || return 1
+  comm -13 "$WORK/before" "$WORK/after" >> "$WORK/new"
+}
+
+render() {
+  local base="$1" head="$2" out="$3" commit merged chart image ran failed=0
+  rm -f "$out"
+  git rev-list --reverse --topo-order "$base..$head" > "$WORK/commits"
+  : > "$WORK/new"
+  # Commit by commit: a rebase merge puts each one on main, where a later pull
+  # request would read it as history.
+  while read -r commit; do
+    if git diff --quiet "$commit^1" "$commit" -- argocd charts ':(glob)**/.gitattributes'; then continue; fi
+    new_images "$commit^1" "$commit" < /dev/null || failed=1
+  done < "$WORK/commits"
+  # The base may have moved since the branch left it: judge the result too. A
+  # conflict cannot be merged, so there is no result to judge.
+  if merged=$(git merge-tree --write-tree "$base" "$head"); then
+    new_images "$base" "$merged" || failed=1
+  fi
+  [ "$failed" -eq 0 ] || return 1
+  sort -u -o "$WORK/new" "$WORK/new"
+  : > "$WORK/list"
+  while read -r chart image; do
+    ran=no
+    if [[ "$image" =~ $DIGEST_RE ]] && ran_in_prd "$base" "$chart" "${BASH_REMATCH[1]}"; then ran=yes; fi
+    printf '%s %s %s\n' "$chart" "$image" "$ran" >> "$WORK/list"
+  done < "$WORK/new"
+  mv "$WORK/list" "$out"
 }
 
 # The certificate identity is this workflow file as run from main: a run of a
@@ -152,33 +351,22 @@ recorded() { # <repository> <digest>
     --deny-self-hosted-runners > /dev/null
 }
 
-check() {
-  local base="$1" head="$2" commit chart image digest failed=0
+verify() {
+  local chart image ran digest failed=0
   : "${REPO:?}"
-  git rev-list --reverse --topo-order "$base..$head" > "$WORK/commits"
-  : > "$WORK/new"
-  # Commit by commit: a rebase merge puts each one on main, where a later pull
-  # request would read it as history.
-  while read -r commit; do
-    if git diff --quiet "$commit^1" "$commit" -- argocd charts; then continue; fi
-    prd_images "$commit^1" "$WORK/before"
-    prd_images "$commit" "$WORK/after"
-    comm -13 "$WORK/before" "$WORK/after" >> "$WORK/new"
-  done < "$WORK/commits"
-  sort -u -o "$WORK/new" "$WORK/new"
-
-  if [ ! -s "$WORK/new" ]; then
+  [ -f "$1" ] || { echo "::error::no list of images to verify."; return 1; }
+  if [ ! -s "$1" ]; then
     echo "No image change in prd."
     return 0
   fi
-  while read -r chart image; do
+  while read -r chart image ran; do
     if [[ ! "$image" =~ $DIGEST_RE ]]; then
       echo "::error::[$chart] ${image} has no digest, so no test run can be tied to it."
       failed=1
       continue
     fi
     digest="${BASH_REMATCH[1]}"
-    if ran_in_prd "$base" "$chart" "$digest"; then
+    if [ "$ran" = yes ]; then
       echo "[$chart] ${image}: ran in prd before."
     elif recorded "$(repository_of "$image")" "$digest" < /dev/null; then
       echo "[$chart] ${image}: passed the tests on non."
@@ -186,17 +374,16 @@ check() {
       echo "::error::[$chart] ${image} has no record of passing the tests on non. Deploy exactly this image to non, let the E2E workflow pass on main, then re-run this job."
       failed=1
     fi
-  done < "$WORK/new"
+  done < "$1"
   return "$failed"
 }
 
-case "${1:-}" in
-  record | check)
-    [ "$#" -eq 3 ] || { echo "usage: $(basename "$0") record <targets> <out> | check <base> <head>" >&2; exit 2; }
-    "$@"
-    ;;
-  *)
-    echo "usage: $(basename "$0") record <targets> <out> | check <base> <head>" >&2
-    exit 2
-    ;;
+usage() {
+  echo "usage: $(basename "$0") record <targets> <out> | render <base> <head> <list> | verify <list>" >&2
+  exit 2
+}
+
+case "${1:-}:$#" in
+  record:3 | render:4 | verify:2) "$@" ;;
+  *) usage ;;
 esac
