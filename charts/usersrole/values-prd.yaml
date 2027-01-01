@@ -57,3 +57,9 @@ strategy:
   rollingUpdate:
     maxSurge: 1
     maxUnavailable: 0
+
+# Keeps the old pod serving until the gateway stops sending it requests.
+preStopSleepSeconds: 10
+# The JVM may spend 30s draining after the wait above, more than the default
+# period leaves.
+terminationGracePeriodSeconds: 45

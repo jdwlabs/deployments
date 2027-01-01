@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A pod that gets SIGTERM while the gateway still routes to it loses requests,
-# so every non workload must wait first and still have time left to drain.
+# so every workload must wait first and still have time left to drain.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -19,13 +19,21 @@ drain_seconds() {
   esac
 }
 
-for values in "${ROOT}"/charts/*/values-non.yaml; do
+# The frontends do not run in prd with the wait yet.
+prd_pending="authui container rolesui usersui"
+
+for values in "${ROOT}"/charts/*/values-non.yaml "${ROOT}"/charts/*/values-prd.yaml; do
   dir=$(dirname "$values")
   chart=$(basename "$dir")
   [ -f "${dir}/templates/deployment.yaml" ] || continue
-  if ! spec=$(helm template "jdwlabs-${chart}-non" "$dir" -f "${dir}/values.yaml" -f "$values" |
+  env=$(basename "$values" .yaml)
+  env=${env#values-}
+  if [ "$env" = prd ] && [[ " ${prd_pending} " == *" ${chart} "* ]]; then
+    continue
+  fi
+  if ! spec=$(helm template "jdwlabs-${chart}-${env}" "$dir" -f "${dir}/values.yaml" -f "$values" |
     yq 'select(.kind == "Deployment") | .spec.template.spec') || [ -z "$spec" ]; then
-    no "${chart}: renders a non Deployment" "render failed or produced none"
+    no "${chart} ${env}: renders a Deployment" "render failed or produced none"
     continue
   fi
 
@@ -34,11 +42,11 @@ for values in "${ROOT}"/charts/*/values-non.yaml; do
   drain=$(drain_seconds "$chart")
 
   if [ "$wait" -lt 5 ]; then
-    no "${chart}: waits before SIGTERM" "preStop sleep is ${wait}s, want at least 5s"
+    no "${chart} ${env}: waits before SIGTERM" "preStop sleep is ${wait}s, want at least 5s"
   elif [ $((grace - wait)) -lt "$drain" ]; then
-    no "${chart}: leaves time to drain" "${grace}s period minus ${wait}s wait is under ${drain}s"
+    no "${chart} ${env}: leaves time to drain" "${grace}s period minus ${wait}s wait is under ${drain}s"
   else
-    ok "${chart}: waits ${wait}s and keeps $((grace - wait))s to drain"
+    ok "${chart} ${env}: waits ${wait}s and keeps $((grace - wait))s to drain"
   fi
 done
 
