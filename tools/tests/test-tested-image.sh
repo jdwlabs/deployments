@@ -599,10 +599,13 @@ assert_has "record: says why" "was pushed after" "$WORK_DIR/out"
 # A later edit of the same line leaves non on the same reference since 01-02.
 reset_non
 hub api 4 2026-01-04T00:00:00Z
-sed -i 's/^appVersion: .*/appVersion: "1.0.2" # same/' charts/api/Chart.yaml
+echo '# same' >> charts/api/Chart.yaml
 GIT_COMMITTER_DATE="2026-01-06T00:00:00Z" git commit -qam cosmetic
 record true
 assert_eq "record: a cosmetic edit does not restart the clock" "$(recorded)" "$(hex 13)  org/web "
+# The push is older than the edit, so only a clock still running from before the
+# edit can refuse it.
+assert_has "record: a cosmetic edit: says why" "was pushed after" "$WORK_DIR/out"
 
 reset_non
 git checkout -q -B broken-record
