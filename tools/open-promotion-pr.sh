@@ -94,15 +94,20 @@ if [ "$proposed" != "$ref" ]; then
   echo "[${app}] pushed promotion commit ${current} -> ${ref} on ${branch}."
 fi
 
-# Targets without /VERSION are the API services, whose paths are split between
-# services differently on non and prd.
+# The frontends, and servicediscovery that lists them: only the browser tests
+# reach these. Every other target is an API service, whose paths are split
+# between services differently on non and prd.
+browser_tested=false
+if [ "$app" = servicediscovery ] || grep -qE "^${app}[[:space:]].*/VERSION$" "$targets"; then
+  browser_tested=true
+fi
 route_note=""
-if grep -E "^${app}[[:space:]]" "$targets" | grep -qv '/VERSION$'; then
+if [ "$browser_tested" = false ] && grep -qE "^${app}[[:space:]]" "$targets"; then
   route_note=" On non, another service may answer a path that prd sends to this one, and then no test through non's public hostnames reaches this chart: compare the two environments' routes and test such paths directly on this chart's non pod."
 fi
 if [ "$E2E_BACKED" != true ]; then
   coverage="**None**: dispatched by hand, so no E2E run backs this tag. Check it on non yourself.${route_note}"
-elif grep -qE "^${app}[[:space:]].*/VERSION$" "$targets"; then
+elif [ "$browser_tested" = true ] && grep -qE "^${app}[[:space:]]" "$targets"; then
   coverage="The E2E run waited for this version on non. The browser tests may have failed or not run, and **that does not stop this pull request**: check the \`ui-live\` job of the run linked above."
 elif grep -qE "^${app}[[:space:]]" "$targets"; then
   coverage="The E2E gate waits for this chart's version on non and tests it through non's public routes.${route_note}"

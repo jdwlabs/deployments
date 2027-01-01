@@ -43,9 +43,9 @@ chmod +x "$WORK_DIR/bin/gh"
 cd "$WORK_DIR/repo" || exit 1
 git init -q .
 mkdir -p .github
-printf 'api https://api.example/info\nauthui https://authui.example/VERSION\n' > .github/e2e-version-targets
+printf 'api https://api.example/info\nauthui https://authui.example/VERSION\nservicediscovery https://sd.example/info\n' > .github/e2e-version-targets
 printf '# listed charts\nauthui\n' > .github/prd-auto-promote
-for c in api container authui; do
+for c in api container authui servicediscovery; do
   mkdir -p "charts/$c"
   printf 'image:\n  tag: "%s"\nsidecar:\n  image:\n    tag: keep\n' "$OLD" > "charts/$c/values-prd.yaml"
   printf 'name: %s\nappVersion: "1.0.2"\n' "$c" > "charts/$c/Chart.yaml"
@@ -92,6 +92,12 @@ assert_has "listed chart: rollback also removes the auto-promote line" "Delete t
 assert_lacks "frontend: no route warning" "another service may answer" "$WORK_DIR/body"
 assert_has "module-federation chart: revert order" "revert them in reverse order" "$WORK_DIR/body"
 assert_lacks "tag is appVersion: no other-tag note" "This tag is not the chart's" "$WORK_DIR/body"
+
+run servicediscovery "$NEW"
+assert_has "servicediscovery: only the browser tests reach it" "may have failed or not run, and **that does not stop this pull request**" "$WORK_DIR/body"
+assert_lacks "servicediscovery: no route warning" "another service may answer" "$WORK_DIR/body"
+BACKED=false run servicediscovery "$NEW"
+assert_lacks "servicediscovery by hand: no route warning" "another service may answer" "$WORK_DIR/body"
 
 BACKED=false run authui "$MID"
 assert_has "listed chart, other tag: names what E2E will propose" "not the chart's \`appVersion\` (\`1.0.2\`), which the next passing E2E run proposes" "$WORK_DIR/body"
