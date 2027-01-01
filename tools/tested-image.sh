@@ -39,17 +39,21 @@ cannot() { echo "::error::cannot be judged: $*" >&2; return 1; }
 # as committed. A checkout or an archive would let the commit's own attributes
 # drop or rewrite files.
 materialize() { # <rev>
-  local dir="$WORK/tree/$1" meta path mode type sha
+  local dir="$WORK/tree/$1" meta path mode type sha rc
   [ ! -f "$dir.ok" ] || return 0
   rm -rf "$dir"
   mkdir -p "$dir"
   git ls-tree -r -z --full-tree "$1" > "$WORK/entries" || return 1
   while IFS=$'\t' read -r -d '' meta path; do
     read -r mode type sha <<< "$meta"
-    if [ "${path##*/}" = .gitattributes ] &&
-      git cat-file blob "$sha" | grep -qE '(^|[[:space:]])(filter|ident|working-tree-encoding)([[:space:]=]|$)'; then
-      cannot "${path} changes file content on checkout."
-      return 1
+    if [ "${path##*/}" = .gitattributes ]; then
+      # Not piped: a reader that stops early would fail the writer, and that
+      # reads like "no match".
+      git cat-file blob "$sha" > "$WORK/attributes" || return 1
+      rc=0
+      grep -E '(^|[[:space:]])(filter|ident|working-tree-encoding)([[:space:]=]|$)' "$WORK/attributes" > /dev/null || rc=$?
+      [ "$rc" -le 1 ] || { cannot "${path} cannot be read."; return 1; }
+      [ "$rc" -eq 1 ] || { cannot "${path} changes file content on checkout."; return 1; }
     fi
     case "$path" in argocd/* | charts/*) ;; *) continue ;; esac
     # Symlinks and submodules lead ArgoCD to content that is not read here.
@@ -68,7 +72,10 @@ materialize() { # <rev>
 # every file the ApplicationSet reads. Its "*" matches "/" too.
 apps_of() { # <tree>
   local tree="$1" file
-  while read -r file; do
+  [ -d "$tree/argocd" ] || return 0
+  (cd "$tree" && find argocd -type f -name config.yaml -print0 > "$WORK/configs") &&
+    sort -z -o "$WORK/configs" "$WORK/configs" || return 1
+  while IFS= read -r -d '' file; do
     [[ "$file" == argocd/*/config.yaml ]] || continue
     # A key beside "apps" is merged over every app's own values.
     if [ "$(yq ea '[.] | length' "$tree/$file")" != 1 ] ||
@@ -87,7 +94,7 @@ apps_of() { # <tree>
       cannot "${file} is not a plain list of apps."
       return 1
     fi
-  done < <(cd "$tree" && find argocd -type f -name config.yaml 2> /dev/null | sort)
+  done < "$WORK/configs"
 }
 
 # Refuses a chart whose render by ArgoCD can differ from the one made here.
@@ -140,8 +147,9 @@ render_app() { # <tree> <name> <namespace> <chart-path> <"only"|"not"> <filter-n
   # One run over all inputs: run once per input, jq carries on after an error and
   # exits with the status of the last one, which would drop a refused image.
   jq -nr --arg ns "$namespace" --arg mode "$mode" --arg filter "$filter" '
-    def objects_: if .kind == "List" then .items[]? | objects_ else . end;
-    inputs | select(type == "object") | objects_
+    # ArgoCD takes anything with a list of items apart, whatever its kind.
+    def objects_: if type == "object" and (.items | type) == "array" then .items[] | objects_ else . end;
+    inputs | objects_ | select(type == "object")
     # ArgoCD does not run helm test pods, unless it is told to by its own hook.
     | select((.metadata.annotations // {}) as $a
         | ($a["helm.sh/hook"] == "test" and $a["argocd.argoproj.io/hook"] == null) | not)
@@ -174,9 +182,9 @@ prd_images() { # <rev> <out> [<chart>]
     read -ra list <<< "$files"
     # A non app is rendered too: an object may name another namespace itself.
     render_app "$tree" "$name" "$namespace" "$chart" not "$NON_NS" "${list[@]}" > "$WORK/images" || return 1
-    awk -v chart="${chart##*/}" '{ print chart, $1 }' "$WORK/images" >> "$out"
+    awk -v chart="${chart##*/}" '{ print chart, $1 }' "$WORK/images" >> "$out" || return 1
   done < "$WORK/apps"
-  sort -u -o "$out" "$out"
+  sort -u -o "$out" "$out" || return 1
 }
 
 repository_of() {
@@ -315,7 +323,7 @@ new_images() { # <before> <after>
 }
 
 render() {
-  local base="$1" head="$2" out="$3" commit merged chart image ran failed=0
+  local base="$1" head="$2" out="$3" commit merged chart image ran rc failed=0
   rm -f "$out"
   git rev-list --reverse --topo-order "$base..$head" > "$WORK/commits"
   : > "$WORK/new"
@@ -325,11 +333,20 @@ render() {
     if git diff --quiet "$commit^1" "$commit" -- argocd charts ':(glob)**/.gitattributes'; then continue; fi
     new_images "$commit^1" "$commit" < /dev/null || failed=1
   done < "$WORK/commits"
-  # The base may have moved since the branch left it: judge the result too. A
-  # conflict cannot be merged, so there is no result to judge.
-  if merged=$(git merge-tree --write-tree "$base" "$head"); then
-    new_images "$base" "$merged" || failed=1
-  fi
+  # The base may have moved since the branch left it: judge the result too.
+  rc=0
+  merged=$(git merge-tree --write-tree "$base" "$head") || rc=$?
+  case "$rc" in
+    0) new_images "$base" "$merged" || failed=1 ;;
+    1)
+      echo "::error::this conflicts with the base, so the result cannot be judged. Rebase first."
+      failed=1
+      ;;
+    *)
+      echo "::error::git could not merge this with the base (exit ${rc}), so the result cannot be judged."
+      failed=1
+      ;;
+  esac
   [ "$failed" -eq 0 ] || return 1
   sort -u -o "$WORK/new" "$WORK/new"
   : > "$WORK/list"

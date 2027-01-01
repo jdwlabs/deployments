@@ -446,6 +446,83 @@ commit "set it"
 BASE=$MOVED
 expect "what a rebase onto the base would render is judged" 1 "$UNTESTED"
 
+# An object with a list of items is taken apart by Argo CD, whatever its kind.
+pr
+cat > charts/api/templates/list.yaml <<YAML
+apiVersion: v1
+kind: PodList
+metadata:
+  annotations:
+    helm.sh/hook: test
+items:
+  - apiVersion: v1
+    kind: Pod
+    metadata:
+      name: listed
+    spec:
+      containers:
+        - name: x
+          image: "org/api:9@$UNTESTED"
+YAML
+commit podlist
+expect "a pod list is judged by its items, not by its wrapper's annotations" 1 "$UNTESTED"
+
+pr
+cat > charts/api/templates/list.yaml <<YAML
+{{- if eq .Release.Namespace "jdwlabs-non" }}
+apiVersion: v1
+kind: PodList
+items:
+  - apiVersion: v1
+    kind: Pod
+    metadata:
+      name: listed
+      namespace: jdwlabs-prd
+    spec:
+      containers:
+        - name: x
+          image: "org/api:9@$UNTESTED"
+{{- end }}
+YAML
+commit podlist
+expect "a pod list on non that places an item in prd is judged" 1 "$UNTESTED"
+
+pr
+{ printf '* ident\n'; head -c 300000 /dev/zero | tr '\0' '#' | fold -w 100; } > .gitattributes
+commit attributes
+expect "a long .gitattributes cannot hide its first line" 1 "changes file content on checkout"
+
+pr
+printf 'image:\n  tag: "9@%s"\n' "$UNTESTED" > charts/api/values-x.yaml
+odd=$'argocd/a\nb'
+mkdir -p "$odd"
+{ echo "apps:"; entry api-x jdwlabs-prd api values.yaml values-x.yaml; } > "$odd/config.yaml"
+commit odd
+expect "an app list in a directory with a newline in its name is read" 1 "$UNTESTED"
+
+git checkout -q -B conflicting "$MAIN"
+pin api "1.0.7@$(digest 7)"
+commit "main moves the pin"
+AHEAD=$(git rev-parse HEAD)
+pr
+pin api "1.0.2@$(digest 3)"
+commit bump
+signed org/api 3
+BASE=$AHEAD
+expect "a conflict with the base fails" 1 "Rebase first"
+
+pr
+echo docs > README.md
+commit docs
+cat > "$WORK_DIR/bin/git" <<GIT
+#!/usr/bin/env bash
+[ "\$1" != merge-tree ] || exit 128
+exec $(command -v git) "\$@"
+GIT
+chmod +x "$WORK_DIR/bin/git"
+expect "a merge that git cannot make fails" 1 "exit 128"
+rm "$WORK_DIR/bin/git"
+
 # ---------------------------------------------- repairing a broken base ----
 
 git checkout -q -B broken "$MAIN"
