@@ -13,3 +13,6 @@ ingress:
 envs:
   ENVIRONMENT: non
   AUTH_BASE_URL: https://usersrole.non.jdwlabs.com
+
+# Keeps the old pod serving until the gateway stops sending it requests.
+preStopSleepSeconds: 10

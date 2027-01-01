@@ -81,6 +81,11 @@ jobs:
           shellcheck -x tools/tests/test-prd-pod-template-stable.sh
           bash tools/tests/test-prd-pod-template-stable.sh
 
+      - name: Update gap test
+        run: |
+          shellcheck -x tools/tests/test-update-gap.sh
+          bash tools/tests/test-update-gap.sh
+
   image-pin-check:
     runs-on: ubuntu-latest
     steps:
