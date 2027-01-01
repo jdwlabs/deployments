@@ -3,17 +3,21 @@
   "description": [
     "Renovate is the single owner of dependency updates for this repo; keep repository-level (UI) Dependabot disabled.",
     "Covers: GitHub Actions pins and Helm chart dependencies (charts/*/Chart.yaml). Chart dependencies are currently all local file://../common references, which Renovate correctly leaves alone — the helm manager is kept enabled so any future registry-backed dependency is picked up automatically.",
-    "The E2E workflow's test images are covered by the custom manager below.",
+    "The E2E test images, in the workflow and in the charts' post-sync gate, are covered by the custom manager below.",
     "First-party image tags in values-prd.yaml are release pins managed by the app release process, not third-party dependencies, so they are deliberately not managed here."
   ],
   "extends": ["github>jdwlabs/.github"],
   "customManagers": [
     {
-      "description": "The E2E gate images are pinned in workflow env values, which no built-in manager reads.",
+      "description": "The E2E gate images are pinned in workflow env values and in the post-sync gate's chart values, which no built-in manager reads. Both move in one pull request.",
       "customType": "regex",
-      "managerFilePatterns": ["/^\\.github/workflows/e2e\\.yml$/"],
+      "managerFilePatterns": [
+        "/^\\.github/workflows/e2e\\.yml$/",
+        "/^charts/(usersrole|identity-service|profile-service)/values\\.yaml$/"
+      ],
       "matchStrings": [
-        "E2E_IMAGE: (?<depName>ghcr\\.io/jdwlabs/platform-e2e-[a-z]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+        "E2E_IMAGE: (?<depName>ghcr\\.io/jdwlabs/platform-e2e-[a-z]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})",
+        "repository: (?<depName>ghcr\\.io/jdwlabs/platform-e2e-api)\\s+tag: (?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
       ],
       "datasourceTemplate": "docker"
     }

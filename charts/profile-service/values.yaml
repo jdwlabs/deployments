@@ -143,10 +143,11 @@ envs:
   PS_DB_MAX_CONNECTIONS: "5"
   PS_DB_MIN_CONNECTIONS: "2"
 
-# In-cluster end-to-end check run after each sync. Off until docs/e2e-gate.md's
-# prerequisites are met.
+# In-cluster end-to-end check run after a sync. Off until docs/e2e-gate.md's
+# prerequisites are met. Its `enabled` switch belongs only in values-non.yaml or
+# values-prd.yaml.
 e2eGate:
-  enabled: false
+  # The same image as the gate that decides promotion.
   image:
     repository: ghcr.io/jdwlabs/platform-e2e-api
-    tag: 0.0.1@sha256:68e94bbe287eb0b975b609bc05a2dad76e143a61444f4e80fa070a604a2d6b87
+    tag: 0.0.11@sha256:06ac4d5ab5f192b55544807800eb858228ee008bd417a658411300f6c05ea785
