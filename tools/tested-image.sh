@@ -205,7 +205,8 @@ repository_of() {
 
 skip() { echo "::warning::[$1] no record: $2"; }
 
-# Prints what non's apps of <chart> render at <rev>.
+# Prints what non's apps of <chart> render at <rev>. Fails with status 3 when
+# non has no app for the chart there, which is not a failure to render it.
 non_images() { # <rev> <chart>
   local tree="$WORK/tree/$1" name namespace chart files found=0
   local -a list
@@ -217,24 +218,39 @@ non_images() { # <rev> <chart>
     render_app "$tree" "$name" "$namespace" "$chart" only "$NON_NS" "${list[@]}" < /dev/null || return 1
     found=1
   done < "$WORK/apps-$1"
-  [ "$found" -eq 1 ] || cannot "no app on non deploys ${2}."
+  [ "$found" -eq 1 ] || { cannot "no app on non deploys ${2}."; return 3; }
 }
 
 # Prints the commit time since which non has rendered exactly <image>. Fails
 # with status 2 when non rendered another reference of the same version shortly
-# before: old pods could still serve it, and the version would not tell.
-on_non_since() { # <chart> <image> <version> <images-now>
+# before: old pods could still serve it, and the version would not tell. Fails
+# with status 4, printing the commit, when one made at or after <horizon> cannot
+# be rendered: it may hold such a reference. An older one is passed over, so that
+# a commit broken for good does not block the chart for ever.
+on_non_since() { # <chart> <image> <version> <images-now> <horizon>
   local sha time since="" current=1 rc
   git log --format='%H %ct' HEAD -- argocd "charts/$1" charts/common > "$WORK/moves" || return 1
   while read -r sha time; do
     if [ "$current" -eq 0 ] && [ "$time" -lt $((since - REUSE_WINDOW)) ]; then break; fi
-    if ! non_images "$sha" "$1" > "$WORK/then" 2> /dev/null < /dev/null; then
-      # Nothing says what non ran at this commit, so the clock starts after it.
-      current=0
-      [ -n "$since" ] || return 1
-      continue
-    fi
     rc=0
+    non_images "$sha" "$1" > "$WORK/then" 2> /dev/null < /dev/null || rc=$?
+    case "$rc" in
+      0) ;;
+      *)
+        if [ "$rc" -ne 3 ]; then
+          if [ "$time" -ge "$5" ]; then
+            printf '%s' "$sha"
+            return 4
+          fi
+          echo "::warning::[$1] commit ${sha} cannot be rendered and is too old to refuse a record, so it is passed over." >&2
+        fi
+        # Nothing of this chart is known to have run here, so the clock starts
+        # after it.
+        current=0
+        [ -n "$since" ] || return 1
+        continue
+        ;;
+    esac
     awk -v version="$3" '
       NR == FNR { now[$1] = 1; next }
       !($1 in now) {
@@ -276,16 +292,20 @@ digest_on_non() { # <chart> <image> <pull-policy> <version> <images-now>
   tag="${ref#"$repo":}"
   [ "$tag" = "$version" ] || { skip "$chart" "renders ${image}, but the run waited for ${version}." >&2; return 1; }
 
-  since=$(on_non_since "$chart" "$image" "$version" "$now") || rc=$?
+  started=$(tests_started)
+  since=$(on_non_since "$chart" "$image" "$version" "$now" $((${started:-0} - REUSE_WINDOW - ROLLOUT_MARGIN))) || rc=$?
   if [ "$rc" -eq 2 ]; then
     skip "$chart" "non recently ran another reference of version ${version}, and the served version cannot tell them apart. Release a new version." >&2
+    return 1
+  fi
+  if [ "$rc" -eq 4 ]; then
+    skip "$chart" "commit ${since} cannot be rendered, so it may have run another reference of version ${version} on non. A new release does not help. Run the E2E workflow anew: that clears a passing failure, and otherwise only once its tests start more than $((REUSE_WINDOW / 86400)) days and $((ROLLOUT_MARGIN / 60)) minutes after that commit." >&2
     return 1
   fi
   if [ "$rc" -ne 0 ] || [ -z "$since" ]; then
     skip "$chart" "could not tell since when non renders ${image}." >&2
     return 1
   fi
-  started=$(tests_started)
   [ -n "$started" ] || { skip "$chart" "the run did not say when its tests started." >&2; return 1; }
   if [ $((since + ROLLOUT_MARGIN)) -gt "$started" ]; then
     skip "$chart" "non moved to ${image} less than ${ROLLOUT_MARGIN}s before the tests started, so they may have reached the old pods." >&2

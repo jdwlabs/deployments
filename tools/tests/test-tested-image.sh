@@ -694,6 +694,59 @@ on_main 2026-05-03T00:00:00Z later
 record true
 only_web "the first commit after a switch, months on" "cannot tell them apart"
 
+# A past commit that cannot be rendered, hiding another build of the version.
+from "$RAN"
+nonpin "1.0.2@$(digest 5)"
+mkdir -p charts/api/charts && echo x > charts/api/charts/extra
+on_main 2026-01-03T00:00:00Z "another build, unrenderable"
+BAD=$(git rev-parse HEAD)
+rm -r charts/api/charts
+nonpin ""
+on_main 2026-01-04T00:00:00Z undone
+# The last test start for which that commit is still recent enough to refuse.
+edge=$(($(date -d 2026-01-03T00:00:00Z +%s) + 30 * 86400 + 600))
+STARTED=$edge record true
+only_web "a commit that cannot be rendered, a window and a margin old" "cannot be rendered"
+assert_has "record: and says that a new release does not help" "A new release does not help" "$WORK_DIR/out"
+STARTED=$((edge + 1)) record true
+assert_eq "record: an older one does not block the chart" "$(recorded)" "$(hex 3)  org/api $(hex 13)  org/web "
+assert_has "record: and is named" "commit $BAD cannot be rendered and is too old" "$WORK_DIR/out"
+
+# Passing such a commit over does not pass over the switch behind it.
+from "$RAN"
+nonpin "1.0.2@$(digest 5)"
+on_main 2026-01-03T00:00:00Z pinned
+printf '{{ fail "broken" }}\n' > charts/api/templates/bad.yaml
+on_main 2026-01-04T00:00:00Z broken
+rm charts/api/templates/bad.yaml
+on_main 2026-01-05T00:00:00Z repaired
+record true
+only_web "a switch behind an old commit that cannot be rendered" "cannot tell them apart"
+
+# An app that was not there is not a chart that cannot be rendered, also while
+# the commit is recent enough to refuse one that is.
+recent=$(date -d 2026-01-10T00:00:00Z +%s)
+from "$RAN"
+{ echo "apps:"; entry web-non jdwlabs-non web values.yaml values-non.yaml; } > argocd/non/config.yaml
+on_main 2026-01-03T00:00:00Z removed
+git checkout -q "$RAN" -- argocd/non/config.yaml
+on_main 2026-01-04T00:00:00Z "added again"
+STARTED=$recent record true
+assert_eq "record: an app removed and added again is recorded" "$(recorded)" "$(hex 3)  org/api $(hex 13)  org/web "
+
+from "$RAN"
+chart late 1.0.2 41
+on_main 2026-01-03T00:00:00Z "chart without an app"
+config api web late
+on_main 2026-01-04T00:00:00Z "app for it"
+echo 1.0.2 > "$SERVED/late"
+printf '{"digest":"%s","tag_last_pushed":"2026-01-01T00:00:00Z"}\n' "$(digest 43)" > "$HUB/org_late_tags_1.0.2"
+cp "$WORK_DIR/targets" "$WORK_DIR/targets.all"
+echo 'late https://late.non.example/VERSION' > "$WORK_DIR/targets"
+STARTED=$recent record true
+assert_eq "record: a commit before the app existed does not refuse it" "$(recorded)" "$(hex 43)  org/late "
+mv "$WORK_DIR/targets.all" "$WORK_DIR/targets"
+
 # ----------------------------------------------------------------- settle ----
 
 cat > "$WORK_DIR/bin/sleep" <<'SLEEP'
