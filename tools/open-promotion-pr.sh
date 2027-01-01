@@ -106,9 +106,9 @@ if [ "$browser_tested" = false ] && grep -qE "^${app}[[:space:]]" "$targets"; th
   route_note=" On non, another service may answer a path that prd sends to this one, and then no test through non's public hostnames reaches this chart: compare the two environments' routes and test such paths directly on this chart's non pod."
 fi
 if [ "$E2E_BACKED" != true ]; then
-  coverage="**None**: dispatched by hand, so no E2E run backs this tag. Check it on non yourself.${route_note}"
+  coverage="Dispatched by hand: the \`tested-image\` check passes only if this exact digest passed the tests on non, or ran in prd before.${route_note}"
 elif [ "$browser_tested" = true ] && grep -qE "^${app}[[:space:]]" "$targets"; then
-  coverage="The E2E run waited for this version on non. The browser tests may have failed or not run, and **that does not stop this pull request**: check the \`ui-live\` job of the run linked above."
+  coverage="The E2E run waited for this version on non. This chart is tested by the browser tests: if they did not pass, the \`tested-image\` check on this pull request fails."
 elif grep -qE "^${app}[[:space:]]" "$targets"; then
   coverage="The E2E gate waits for this chart's version on non and tests it through non's public routes.${route_note}"
 else

@@ -86,7 +86,7 @@ assert_has "uncovered chart: says E2E does not test it" "Not covered by the E2E 
 assert_has "module-federation chart: says to merge the set together" "merged together" "$WORK_DIR/body"
 
 run authui "$NEW"
-assert_has "frontend: says a red browser run does not stop it" "may have failed or not run, and **that does not stop this pull request**" "$WORK_DIR/body"
+assert_has "frontend: says a red browser run blocks it" "if they did not pass, the \`tested-image\` check on this pull request fails." "$WORK_DIR/body"
 assert_lacks "frontend: does not claim the gate tests it" "tests it through" "$WORK_DIR/body"
 assert_has "listed chart: rollback also removes the auto-promote line" "Delete the \`authui\` line from \`.github/prd-auto-promote\` in the same PR, or the next passing E2E run proposes the chart's \`appVersion\` again. Put the line back" "$WORK_DIR/body"
 assert_lacks "frontend: no route warning" "another service may answer" "$WORK_DIR/body"
@@ -119,7 +119,7 @@ assert_eq "bad entry in the list: still succeeds" "$?" 0
 assert_has "bad entry in the list: valid entries still count" "Delete the \`authui\` line" "$WORK_DIR/body"
 
 BACKED=false run api "$NEW"
-assert_has "manual dispatch: claims no E2E run" "no E2E run backs this tag" "$WORK_DIR/body"
+assert_has "manual dispatch: says what the check needs" "passes only if this exact digest passed the tests on non, or ran in prd before" "$WORK_DIR/body"
 assert_has "manual dispatch of an API chart: route warning too" "test such paths directly on this chart's non pod" "$WORK_DIR/body"
 assert_lacks "manual dispatch: does not say E2E tests it" "tests it through" "$WORK_DIR/body"
 

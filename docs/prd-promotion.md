@@ -39,7 +39,10 @@ with releases whose chart content did not change.
    the job to finish, and cancelling the run cancels promotion too. It uploads
    nothing.
    Make it blocking by removing that line, once it has stayed green across
-   real releases.
+   real releases. It already decides one thing: without a browser pass, no
+   [test record](#only-a-tested-image-reaches-prd) is written for a frontend or
+   servicediscovery.
+   A third job, `record`, then signs the digests that passed.
 3. On E2E **success** of a run on `main`, `Promote PRD` runs (it also
    supports direct `workflow_dispatch`, the only path for a chart that is not
    on the allowlist):
@@ -48,8 +51,9 @@ with releases whose chart content did not change.
      a newer version, updates) a single-commit PR on branch
      `chore/promote-<app>-prd` changing only `image.tag` in that chart's `values-prd.yaml`.
    - Charts not in the allowlist are never auto-proposed.
-4. Normal CI (lint, template with the prd values stack, validate-config) runs
-   on the PR. The code owner reviews and merges; ArgoCD syncs prd.
+4. Normal CI (lint, template with the prd values stack, validate-config) and
+   the [`tested-image` check](#only-a-tested-image-reaches-prd) run on the PR.
+   The code owner reviews and merges; ArgoCD syncs prd.
 
 Manual promotion (including to a tag other than `appVersion`):
 
@@ -133,6 +137,131 @@ explicitly.
 - The App needs **Contents: Read & write** and **Pull requests: Read &
   write** on this repository.
 
+## Only a tested image reaches prd
+
+A version string does not identify an image: the same tag can be pushed again.
+The rule is on the digest: a pull request may put an image into prd only if
+exactly that digest passed the tests on non, or has been that chart's prd pin
+before. An emergency fix follows the same path.
+
+### The record
+
+After the tests of an `E2E` run on `main`, its `record` job
+(`tools/tested-image.sh record`) looks at each chart in
+`.github/e2e-version-targets` and signs the digest non ran only if all of these
+hold:
+
+- the api-gate job passed, and, for a target without `/actuator/info`
+  (frontends and servicediscovery), the browser suite passed too;
+- non still serves the expected version after the tests;
+- non's rendered Deployment either pins a digest, or uses that version as its
+  tag with `pullPolicy: Always`, and Docker Hub says the tag was last pushed
+  *before* the commit that last moved non to it. The tag has then not changed
+  since before non was told to run it.
+
+A chart that misses one gets a warning in the run and no record; the other
+charts are still recorded.
+
+The record is a [GitHub artifact attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations)
+(predicate type `https://jdwlabs.com/attestations/tested-on-non/v1`), signed
+with the run's built-in identity. Its certificate names the workflow file and
+the ref it ran from, and the check accepts only `e2e.yml@refs/heads/main`, so a
+run of a branch, a fork or a pull request cannot make one. Nothing expires it.
+Because the repository is public, each record is also listed in Sigstore's
+public transparency log.
+
+```bash
+gh attestation verify oci://jdwlabs/<name>@sha256:<digest> -R jdwlabs/deployments \
+  --predicate-type https://jdwlabs.com/attestations/tested-on-non/v1 \
+  --cert-identity https://github.com/jdwlabs/deployments/.github/workflows/e2e.yml@refs/heads/main
+```
+
+Other places a record could live were rejected: a workflow artifact expires
+after at most 90 days, any branch workflow can post a commit status or check
+run on a `main` commit, and a file in the repository needs a writer to `main`.
+
+### The check
+
+The `tested-image` job (`.github/workflows/tested-image.yml`) runs `main`'s
+copy of the workflow and script, and reads the pull request only as data. It
+renders every app in `argocd/prd/config.yaml` before and after **each commit**
+of the pull request, so an image that arrives through `values.yaml`, a
+template, `appVersion` or a new app counts like a `values-prd.yaml` edit. A pull
+request that brings in no new prd image passes. Each new one needs a digest,
+and either a record or a place in the `values-prd.yaml` history of that chart
+on the base branch.
+
+- **Rollback** is a revert, or a dispatch with the old `tag@sha256:` reference:
+  the digest is in the chart's history. This includes digests from before
+  records existed. They ran in prd, but nothing shows they passed these tests.
+- **A digest from before records existed that never ran in prd** has neither.
+  It passes once non runs it and an `E2E` run records it.
+- **A pending promotion** opened before its digest was recorded: run `E2E`
+  (`gh workflow run e2e.yml -R jdwlabs/deployments`), then re-run the failed
+  `tested-image` job.
+- A pull request opened with `GITHUB_TOKEN` (missing App secrets) triggers no
+  workflows. Close and reopen it as a person.
+
+### What it does not prove
+
+- The record does not read the cluster. It rests on the version non reports,
+  Docker Hub's push time and `pullPolicy: Always`. It does not see which image
+  each pod holds: a replica still on the previous version during a rollout, or
+  a service that reports a version it was configured with (servicediscovery
+  takes its version from the pod spec), looks the same.
+- A pass means the suites passed with that image running, not that they
+  exercise it. On non, some API paths are answered by a different service than
+  on prd.
+- It covers the image, not the configuration: a values or template change in
+  prd is not tested by this.
+- A record is not withdrawn if the same digest fails a later run.
+- History is read from `values-prd.yaml`, so a digest merged there counts as
+  having run in prd.
+- Required checks are matched by name. Anyone who can push a branch can run a
+  workflow that reports a passing `tested-image`. The check stops mistakes and
+  automation, not a person with write access who sets out to fake it.
+- The record is as trustworthy as `e2e.yml` and the scripts it runs, which is
+  why they are code-owned.
+
+### Making the check required (owner, not applied)
+
+Until this is done the check reports and blocks nothing. It goes in a ruleset of
+its own with **no bypass actors**: the existing rulesets let organization
+admins, and two of them the release App, merge past a required check.
+
+Order matters, because a required check that never reports blocks every pull
+request:
+
+1. Merge the workflows. Let one `E2E` run on `main` finish and confirm its
+   `record` job lists every chart in `.github/e2e-version-targets`.
+2. Confirm `tested-image` reports on a pull request. Reopen any pull request
+   that was already open.
+3. Create the ruleset:
+
+   ```bash
+   gh api -X POST repos/jdwlabs/deployments/rulesets --input - <<'JSON'
+   {
+     "name": "Tested Image Required",
+     "target": "branch",
+     "enforcement": "active",
+     "conditions": { "ref_name": { "include": ["refs/heads/main"], "exclude": [] } },
+     "bypass_actors": [],
+     "rules": [
+       {
+         "type": "required_status_checks",
+         "parameters": {
+           "strict_required_status_checks_policy": false,
+           "do_not_enforce_on_create": false,
+           "required_status_checks": [{ "context": "tested-image", "integration_id": 15368 }]
+         }
+       }
+     ]
+   }
+   JSON
+   ```
+4. Export it to `.github/rulesets/tested-image-required.json` (see the header of
+   `apply.sh`) and merge that.
+
 ## Rollback
 
 Revert the promotion PR. The revert re-pins the previous tag and ArgoCD syncs
@@ -177,7 +306,7 @@ merges it. A failing E2E run is visible in the Actions tab and skips
 
 The E2E gate waits only for the services and frontends in `.github/e2e-version-targets`. A
 pull request for any other chart is opened on a pass that says nothing about
-that chart, and its body says so: check it on non before merging. A chart whose
+that chart, its body says so, and its `tested-image` check fails. A chart whose
 `appVersion` moved while E2E was running is left to the run for that bump.
 
 The wait covers all of them at once. If one service or frontend never serves its
@@ -359,7 +488,8 @@ only runs on `main`.
 How a run behaves, for reading a red one:
 
 - **Wait step.** `tools/wait-for-versions.sh` polls each target's
-  `/actuator/info`, or a frontend's `/VERSION`, for up to 15 minutes. Each fetch is capped at
+  `/actuator/info`, a frontend's `/VERSION` or servicediscovery's `/version`,
+  for up to 15 minutes. Each fetch is capped at
   `FETCH_TIMEOUT_SECONDS` (default 10), so the worst case is the wait plus one
   fetch cap, and the step carries `timeout-minutes: 16`. A malformed line in
   the expected-versions file exits 2 instead of being skipped.
