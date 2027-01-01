@@ -95,3 +95,6 @@ ingress:
 versionRoute:
   enabled: true
   host: profile-service.non.jdwlabs.com
+
+# Keeps the old pod serving until the gateway stops sending it requests.
+preStopSleepSeconds: 10

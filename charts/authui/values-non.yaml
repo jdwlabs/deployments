@@ -13,3 +13,6 @@ envs:
   ENVIRONMENT: non
   AUTH_BASE_URL: https://usersrole.non.jdwlabs.com
   PUBLIC_SIGN_UP_ENABLED: "true"
+
+# Keeps the old pod serving until the gateway stops sending it requests.
+preStopSleepSeconds: 10
