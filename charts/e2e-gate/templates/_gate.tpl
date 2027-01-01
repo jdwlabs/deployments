@@ -1,12 +1,18 @@
 {{/*
 A PostSync hook Job running the api-gate suite against this environment, the
 ExternalSecret holding the accounts it signs in with, and the alert on its
-failure. Renders nothing unless e2eGate.enabled is true. Argo CD starts
+failure. Renders nothing unless e2eGate.enabled is true, and refuses any value that is
+neither true nor false. Argo CD starts
 PostSync hooks only once every resource of the sync is Healthy, so the Job
 needs no rollout wait of its own.
 */}}
 {{- define "e2e-gate.resources" -}}
-{{- if (.Values.e2eGate).enabled }}
+{{- /* As text, because the string "false" is truthy to a template. */}}
+{{- $enabled := toString (dig "enabled" false (.Values.e2eGate | default dict)) }}
+{{- if not (has $enabled (list "true" "false")) }}
+{{- fail (printf "e2eGate.enabled must be true or false, not %q" $enabled) }}
+{{- end }}
+{{- if eq $enabled "true" }}
 {{- /* From the namespace, so an overlay cannot aim one environment at the other. */}}
 {{- $environment := regexFind "(non|prd)$" .Release.Namespace }}
 {{- if not $environment }}
@@ -86,10 +92,11 @@ spec:
             {{- end }}
           resources:
             requests:
-              cpu: 250m
+              cpu: 50m
               memory: 256Mi
             limits:
-              cpu: "1"
+              # Three of these can run at once inside the namespace quota.
+              cpu: 250m
               memory: 512Mi
 ---
 apiVersion: monitoring.coreos.com/v1
@@ -103,7 +110,8 @@ spec:
     - name: {{ $name }}
       rules:
         - alert: E2EGateFailed
-          expr: kube_job_status_failed{namespace="{{ .Release.Namespace }}", job_name="{{ $name }}"} > 0
+          # The Job condition, not its failed pods: a Job refused by quota never has one.
+          expr: kube_job_failed{namespace="{{ .Release.Namespace }}", job_name="{{ $name }}", condition="true"} > 0
           labels:
             severity: {{ ternary "critical" "warning" (eq $environment "prd") }}
             tenant: jdwlabs
