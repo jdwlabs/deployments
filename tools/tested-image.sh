@@ -197,13 +197,26 @@ prd_images() { # <rev> <out> [<chart>]
 
 # The record reads the images of non's own objects, which are no part of what prd
 # runs. A commit where they cannot be read would block records long after its
-# repair, so it must not reach main.
-check_non() { # <rev>
-  local tree="$WORK/tree/$1" name namespace chart files
+# repair, so it must not reach main. Only the apps whose history the record would
+# read this change in are checked, so that one already broken on main does not
+# hold up changes to the others.
+check_non() { # <before> <after>
+  local tree="$WORK/tree/$2" name namespace chart files rc
   local -a list
   apps_of "$tree" > "$WORK/apps" || return 1
   while IFS=$'\t' read -r name namespace chart files; do
     [ "$namespace" = "$NON_NS" ] || continue
+    # The paths on_non_since reads history by.
+    rc=0
+    git diff --quiet "$1" "$2" -- argocd charts/common "$chart" || rc=$?
+    case "$rc" in
+      0) continue ;;
+      1) ;;
+      *)
+        echo "::error::git could not tell whether ${name} is changed (exit ${rc}), so the result cannot be judged." >&2
+        return 1
+        ;;
+    esac
     read -ra list <<< "$files"
     render_app "$tree" "$name" "$namespace" "$chart" only "$NON_NS" "${list[@]}" < /dev/null > /dev/null || {
       echo "::error::what ${name} runs on non cannot be read, so no test record could be made from this commit." >&2
@@ -426,7 +439,7 @@ new_images() { # <before> <after>
     : > "$WORK/before"
   fi
   prd_images "$2" "$WORK/after" || return 1
-  check_non "$2" || return 1
+  check_non "$1" "$2" || return 1
   comm -13 "$WORK/before" "$WORK/after" >> "$WORK/new"
 }
 
