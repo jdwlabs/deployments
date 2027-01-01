@@ -243,8 +243,6 @@ jobs:
           WAIT_TIMEOUT_SECONDS: ${{ inputs.canary == 'version' && '120' || '900' }}
         run: bash tools/wait-for-versions.sh "$RUNNER_TEMP/expected.txt"
 
-      # Nothing is mounted or uploaded: the reports and failure screenshots name
-      # the test accounts and show the pages, so they go with the container.
       # One replica serving a version does not show that the old pods are gone,
       # and the record is refused for a run that did not wait.
       - name: Let the rollout settle
@@ -252,6 +250,8 @@ jobs:
         timeout-minutes: 11
         run: bash tools/tested-image.sh settle
 
+      # Nothing is mounted or uploaded: the reports and failure screenshots name
+      # the test accounts and show the pages, so they go with the container.
       - name: Run ui-live against non
         # A hang must fail this step: running into the job limit cancels the
         # run, which continue-on-error does not forgive.
