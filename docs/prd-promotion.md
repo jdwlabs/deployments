@@ -163,13 +163,19 @@ hold:
 - non has rendered no *other* reference of that version in the 30 days before
   that. A digest added, changed or removed under the same version is refused:
   the old pods serve the same version, so nothing shows that the new ones
-  took over. Release a new version instead;
+  took over. Release a new version instead. The history is read for the chart's
+  own folder, so another image of that version run from a folder the app has
+  since been moved out of is not noticed;
 - every commit read for those two rules, and made no more than 30 days and 10
   minutes before the first suite started, renders. One that does not may have
   held another reference, so the record is refused. A new release does not help:
-  no version of that chart (of any chart, if `charts/common` or `argocd` was
-  broken) is recorded until a new E2E run starts its tests more than that long
-  after the commit. Re-running only the `record` job keeps the old start time.
+  no version of that chart is recorded until a new E2E run starts its tests more than that long
+  after the commit. It is every chart when what broke is shared:
+  `charts/common`, an app list under `argocd/`, a symlink or submodule anywhere
+  under `charts/` or `argocd/`, or a `.gitattributes` anywhere that sets
+  `filter`, `ident` or `working-tree-encoding`. The history is rendered with
+  the script and Helm of today, so a change to either can do the same.
+  Re-running only the `record` job keeps the old start time.
   An image non has replaced by then gets no record from this. A passing failure,
   such as of the runner, clears with a new run. An older commit that cannot be
   rendered is named in the log and passed over. A commit with no app for the
