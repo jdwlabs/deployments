@@ -47,3 +47,6 @@ serviceDiscovery:
       icon: lock
       title: Roles
       description: This contains viewing and managing roles functionality
+
+# Keeps the old pod serving until the gateway stops sending it requests.
+preStopSleepSeconds: 10

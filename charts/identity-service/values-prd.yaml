@@ -64,3 +64,6 @@ envSecrets:
 # already replaced.
 deploymentAnnotations:
   secret.reloader.stakater.com/reload: "identity-service-pg-prd,identity-service-prd"
+
+# Keeps the old pod serving until the gateway stops sending it requests.
+preStopSleepSeconds: 10

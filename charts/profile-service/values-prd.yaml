@@ -91,3 +91,6 @@ ingress:
         - path:
             type: PathPrefix
             value: /api/profiles
+
+# Keeps the old pod serving until the gateway stops sending it requests.
+preStopSleepSeconds: 10
