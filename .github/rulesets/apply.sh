@@ -4,15 +4,27 @@
 # Rulesets are managed as code here: edit the JSON, merge via PR, then run
 # this script. Requires gh (authenticated with admin on the repo) and jq.
 #
-#   ./apply.sh            # apply every *.json in this directory
-#   ./apply.sh --dry-run  # print what would change without writing
+#   ./apply.sh                     # apply every *.json in this directory
+#   ./apply.sh --dry-run           # print what would change without writing
+#   ./apply.sh --recreate-missing  # also create anew any ruleset GitHub no
+#                                  # longer has (combines with --dry-run)
 #
 # Re-export after any out-of-band UI change with:
 #   gh api repos/jdwlabs/deployments/rulesets/<id> | jq . > <name>.json
 #
-# Matching is by the "id" field embedded in each export: if that id still
-# exists live, the ruleset is updated in place (PUT); otherwise it is
-# recreated (POST) — re-export afterwards so the file carries the new id.
+# Matching is by the "id" field embedded in each export: the ruleset with that
+# id is updated in place (PUT). A file with no id is created (POST).
+#
+# Every file is checked and every id is read before the first write, and any
+# problem stops the run with nothing changed. An id that GitHub answers with
+# "404 not found" stops it too: either someone deleted that ruleset, or this gh
+# login cannot see it. Find out which. Only if it really is gone, re-run with
+# --recreate-missing, then re-export so the file carries the new id. No other
+# failed read (timeout, refusal, server error, unusable answer) is ever taken
+# to mean the ruleset is missing.
+#
+# A write that fails stops the run, and the files written before it stay
+# applied. The message lists them.
 #
 # --- Renaming or removing a required-check context (read this first) ---
 #
@@ -45,28 +57,79 @@ set -euo pipefail
 
 REPO="jdwlabs/deployments"
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DRY_RUN="${1:-}"
 
-count=0
+die() {
+  echo "apply.sh: $*" >&2
+  exit 1
+}
+
+DRY_RUN=no
+RECREATE_MISSING=no
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) DRY_RUN=yes ;;
+    --recreate-missing) RECREATE_MISSING=yes ;;
+    # A mistyped --dry-run must not turn into a real run.
+    *) die "unknown argument: $arg (nothing was changed)" ;;
+  esac
+done
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+names=() files=() payloads=() methods=() endpoints=()
+problems=()
 for file in "$DIR"/*.json; do
+  # An empty or truncated file would otherwise read as "has no id" and be created.
+  jq -es 'length == 1 and (.[0] | type == "object"
+      and (.name | type == "string" and . != "")
+      and (.id == null or (.id | type == "number")))' "$file" >/dev/null 2>&1 \
+    || die "${file##*/}: not a ruleset export (one JSON object with a name and, if present, a numeric id). Nothing was changed."
+
   name=$(jq -r '.name' "$file")
   id=$(jq -r '.id // empty' "$file")
   # Strip read-only fields the API rejects or ignores on write.
   payload=$(jq 'del(.id, .node_id, .source, .source_type, .created_at, .updated_at, .current_user_can_bypass, ._links)' "$file")
 
-  if [ -n "$id" ] && gh api "repos/$REPO/rulesets/$id" >/dev/null 2>&1; then
-    method="PUT"; endpoint="repos/$REPO/rulesets/$id"
-  else
-    method="POST"; endpoint="repos/$REPO/rulesets"
+  method="POST"; endpoint="repos/$REPO/rulesets"
+  if [ -n "$id" ]; then
+    if live=$(gh api "repos/$REPO/rulesets/$id" 2>"$work/err"); then
+      if printf '%s' "$live" | jq -es --argjson id "$id" 'length == 1 and .[0].id == $id' >/dev/null 2>&1; then
+        method="PUT"; endpoint="repos/$REPO/rulesets/$id"
+      else
+        problems+=("${file##*/}: reading ruleset $id succeeded but the answer is empty or is not that ruleset")
+      fi
+    elif grep -q '(HTTP 404)' "$work/err"; then
+      if [ "$RECREATE_MISSING" = no ]; then
+        problems+=("${file##*/}: ruleset $id ($name) was not found (HTTP 404). It was deleted, or this gh login cannot see it. If it is really gone, --recreate-missing creates it anew under a new id")
+      fi
+    else
+      problems+=("${file##*/}: could not read ruleset $id: $(cat "$work/err")")
+    fi
   fi
 
-  if [ "$DRY_RUN" = "--dry-run" ]; then
-    echo "would $method $endpoint  ($name from ${file##*/})"
-  else
-    printf '%s' "$payload" | gh api -X "$method" "$endpoint" --input - >/dev/null
-    echo "$method $endpoint  ($name from ${file##*/})"
-  fi
-  count=$((count + 1))
+  names+=("$name"); files+=("${file##*/}"); payloads+=("$payload")
+  methods+=("$method"); endpoints+=("$endpoint")
 done
 
-echo "done: $count ruleset file(s) processed for $REPO"
+if [ ${#problems[@]} -gt 0 ]; then
+  printf 'apply.sh: %s\n' "${problems[@]}" >&2
+  die "stopped before writing; nothing was changed"
+fi
+
+applied=()
+for i in "${!files[@]}"; do
+  summary="${methods[$i]} ${endpoints[$i]}  (${names[$i]} from ${files[$i]})"
+  if [ "$DRY_RUN" = yes ]; then
+    echo "would $summary"
+    continue
+  fi
+  if ! printf '%s' "${payloads[$i]}" | gh api -X "${methods[$i]}" "${endpoints[$i]}" --input - >/dev/null; then
+    # A timed-out write may still have reached GitHub, so this one is unknown.
+    die "write failed: $summary. Check it on GitHub before re-running. Applied before it: ${applied[*]:-none}"
+  fi
+  echo "$summary"
+  applied+=("${files[$i]}")
+done
+
+echo "done: ${#files[@]} ruleset file(s) processed for $REPO"
