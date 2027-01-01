@@ -67,3 +67,27 @@ deploymentAnnotations:
 
 # Keeps the old pod serving until the gateway stops sending it requests.
 preStopSleepSeconds: 10
+
+# Cutover step 2: this service takes /api/users and /api/roles on the host
+# usersrole answers on. The Gateway sends a request to the most specific
+# matching rule, so usersrole keeps /auth and every path nothing else claims.
+# Rollback is reverting this block: prune deletes the route, and the JVM still
+# serves both paths. Runbook: docs/usersrole-cutover.md.
+ingress:
+  enabled: true
+  gateway:
+    name: platform-gateway
+    namespace: nginx-gateway
+    sectionName: https
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+  hosts:
+    - host: usersrole.prd.jdwlabs.com
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api/users
+        - path:
+            type: PathPrefix
+            value: /api/roles
