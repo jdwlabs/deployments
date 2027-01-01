@@ -2,5 +2,8 @@ dependencies:
 - name: common
   repository: file://../common
   version: 0.7.0
-digest: sha256:a97ffdc0ab67ba57b6fb03ab3f98bbbc488f0630f2160b75e937c27d19a2fa08
-generated: "2027-01-01T04:53:01.239162231Z"
+- name: e2e-gate
+  repository: file://../e2e-gate
+  version: 0.1.0
+digest: sha256:82efa6e5454fcda44fcc6980b6c4b2e184903bb6a16f90e17eac6c53ff36f8ab
+generated: "2027-01-01T21:14:48.084095898Z"
