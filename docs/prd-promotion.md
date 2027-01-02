@@ -299,8 +299,8 @@ history.
     stalls with some old pods left, or an Argo CD sync that takes longer than
     the margin for a reference whose version is already served, looks finished;
   - that no older build of the same version survives from more than 30 days
-    back (a release that never became ready for that long keeps the pods before
-    it), or from a change to non made outside this repository;
+    back (releases that never became ready, one or several in a row, for that
+    long keep the pods from before them), or from a change to non made outside this repository;
   - what servicediscovery runs beyond its pod spec, which is where it takes the
     version it reports from;
   - that the pods answering with that version run that tag. Another tag whose
