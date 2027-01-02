@@ -166,19 +166,21 @@ hold:
   took over. Release a new version instead. The history is read for the chart's
   own folder, so another image of that version run from a folder the app has
   since been moved out of is not noticed;
-- every commit read for those two rules, and made no more than 30 days and 10
-  minutes before the first suite started, renders. One that does not may have
-  held another reference, so the record is refused. A new release does not help:
+- those 30 days include what non already had when they began, even if the
+  commit that put it there is older;
+- every commit read for these rules that was still what `main` said no more than
+  30 days and 10 minutes before the first suite started renders. One that does
+  not may have held another reference, so the record is refused. A new release does not help:
   no version of that chart is recorded until a new E2E run starts its tests more than that long
-  after the commit. It is every chart when what broke is shared:
+  after the commit that replaced it. It is every chart when what broke is shared:
   `charts/common`, an app list under `argocd/`, a symlink or submodule anywhere
   under `charts/` or `argocd/`, or a `.gitattributes` anywhere that sets
   `filter`, `ident` or `working-tree-encoding`. The history is rendered with
   the script and Helm of today, so a change to either can do the same.
   Re-running only the `record` job keeps the old start time.
   An image non has replaced by then gets no record from this. A passing failure,
-  such as of the runner, clears with a new run. An older commit that cannot be
-  rendered is named in the log and passed over. A commit with no app for the
+  such as of the runner, clears with a new run. A commit replaced longer ago
+  than that and that cannot be rendered is named in the log and passed over. A commit with no app for the
   chart on non, before it existed or after it was removed, is not such a commit;
 - without a digest in the reference, it has `pullPolicy: Always`, and Docker Hub
   says the tag was last pushed *before* the commit since which non has rendered

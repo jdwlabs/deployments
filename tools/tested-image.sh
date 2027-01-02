@@ -254,30 +254,37 @@ non_images() { # <rev> <chart>
 # Prints the commit time since which non has rendered exactly <image>. Fails
 # with status 2 when non rendered another reference of the same version shortly
 # before: old pods could still serve it, and the version would not tell. Fails
-# with status 4, printing the commit, when one made at or after <horizon> cannot
-# be rendered: it may hold such a reference. An older one is passed over, so that
-# a commit broken for good does not block the chart for ever.
+# with status 4, printing the commit, when one that cannot be rendered was still
+# on non at <horizon> or later: it may hold such a reference. One replaced before
+# then is passed over, so that a commit broken for good does not block the chart
+# for ever.
 on_non_since() { # <chart> <image> <version> <images-now> <horizon>
-  local sha time since="" current=1 rc
+  local sha time since="" current=1 rc ended next=""
   git log --format='%H %ct' HEAD -- argocd "charts/$1" charts/common > "$WORK/moves" || return 1
   while read -r sha time; do
-    if [ "$current" -eq 0 ] && [ "$time" -lt $((since - REUSE_WINDOW)) ]; then break; fi
+    # What a commit put on non stayed there until the next one replaced it.
+    ended="$next"
+    next="$time"
     rc=0
     non_images "$sha" "$1" > "$WORK/then" 2> /dev/null < /dev/null || rc=$?
     case "$rc" in
       0) ;;
-      *)
-        if [ "$rc" -ne 3 ]; then
-          if [ "$time" -ge "$5" ]; then
-            printf '%s' "$sha"
-            return 4
-          fi
-          echo "::warning::[$1] commit ${sha} cannot be rendered and is too old to refuse a record, so it is passed over." >&2
-        fi
-        # Nothing of this chart is known to have run here, so the clock starts
-        # after it.
+      3)
+        # non ran nothing of this chart here, so the clock starts after it.
         current=0
         [ -n "$since" ] || return 1
+        [ "$time" -ge $((since - REUSE_WINDOW)) ] || break
+        continue
+        ;;
+      *)
+        if [ -z "$ended" ] || [ "$ended" -ge "$5" ]; then
+          printf '%s' "$sha"
+          return 4
+        fi
+        echo "::warning::[$1] commit ${sha} cannot be rendered and was replaced too long ago to refuse a record, so it is passed over." >&2
+        current=0
+        [ -n "$since" ] || return 1
+        # Whatever was there before it is still to be read.
         continue
         ;;
     esac
@@ -289,15 +296,18 @@ on_non_since() { # <chart> <image> <version> <images-now> <horizon>
         if (!sub(/.*:/, "", ref) || ref == version) exit 2
       }' "$4" "$WORK/then" || rc=$?
     [ "$rc" -eq 0 ] || return "$rc"
-    [ "$current" -eq 1 ] || continue
-    rc=0
-    awk -v image="$2" '$1 == image { found = 1 } END { exit !found }' "$WORK/then" || rc=$?
-    case "$rc" in
-      0) since="$time" ;;
-      1) current=0 ;;
-      *) return 1 ;;
-    esac
-    [ -n "$since" ] || return 1
+    if [ "$current" -eq 1 ]; then
+      rc=0
+      awk -v image="$2" '$1 == image { found = 1 } END { exit !found }' "$WORK/then" || rc=$?
+      case "$rc" in
+        0) since="$time" ;;
+        1) current=0 ;;
+        *) return 1 ;;
+      esac
+      [ -n "$since" ] || return 1
+    fi
+    # The first commit older than the window was on non when it opened.
+    if [ "$current" -eq 0 ] && [ "$time" -lt $((since - REUSE_WINDOW)) ]; then break; fi
   done < "$WORK/moves"
   printf '%s' "$since"
 }
@@ -329,7 +339,7 @@ digest_on_non() { # <chart> <image> <pull-policy> <version> <images-now>
     return 1
   fi
   if [ "$rc" -eq 4 ]; then
-    skip "$chart" "commit ${since} cannot be rendered, so it may have run another reference of version ${version} on non. A new release does not help. Run the E2E workflow anew: that clears a passing failure, and otherwise only once its tests start more than $((REUSE_WINDOW / 86400)) days and $((ROLLOUT_MARGIN / 60)) minutes after that commit." >&2
+    skip "$chart" "commit ${since} cannot be rendered, so it may have run another reference of version ${version} on non. A new release does not help. Run the E2E workflow anew: that clears a passing failure, and otherwise only once its tests start more than $((REUSE_WINDOW / 86400)) days and $((ROLLOUT_MARGIN / 60)) minutes after the change that replaced that commit." >&2
     return 1
   fi
   if [ "$rc" -ne 0 ] || [ -z "$since" ]; then
