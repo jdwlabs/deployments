@@ -198,9 +198,7 @@ jobs:
           if-no-files-found: ignore
 
   ui-live:
-    # Informative until its record on real releases is known. Remove this line to
-    # make a red browser run hold promotion.
-    continue-on-error: true
+    # A red browser run fails the run, which holds every promotion.
     runs-on: ubuntu-latest
     # 15 minutes of version wait, 10 of rollout margin, the browser image pull
     # and a short suite.
@@ -208,7 +206,6 @@ jobs:
     environment: non
     permissions:
       contents: read
-    # Not the job result: continue-on-error reports success for a failed job.
     outputs:
       passed: ${{ steps.passed.outputs.passed }}
       started: ${{ steps.settle.outputs.started }}
@@ -254,7 +251,7 @@ jobs:
       # the test accounts and show the pages, so they go with the container.
       - name: Run ui-live against non
         # A hang must fail this step: running into the job limit cancels the
-        # run, which continue-on-error does not forgive.
+        # run, which reads like somebody stopped it.
         timeout-minutes: 10
         env:
           E2E_USER_EMAIL: ${{ secrets.E2E_USER_EMAIL }}

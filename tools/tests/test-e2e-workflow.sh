@@ -126,8 +126,8 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 if grep -q 'a&b\|p&w' "$WORK_DIR/scan.out"; then no "scan: seeded values stay out of the log" "found in output"; else ok "scan: seeded values stay out of the log"; fi
 
-# The browser job runs beside the gate and must not decide promotion yet.
-assert_eq "ui-live cannot fail the run" "$(yq '.jobs["ui-live"].continue-on-error' "$E2E")" "true"
+# Both suites decide promotion.
+assert_eq "ui-live can fail the run" "$(yq '.jobs["ui-live"] | has("continue-on-error")' "$E2E")" "false"
 assert_eq "api-gate can fail the run" "$(yq '.jobs["api-gate"] | has("continue-on-error")' "$E2E")" "false"
 ui_image=$(yq '.jobs["ui-live"].env.E2E_IMAGE' "$E2E")
 if [[ "$ui_image" =~ ^ghcr\.io/jdwlabs/platform-e2e-ui:[0-9A-Za-z._-]+@sha256:[0-9a-f]{64}$ ]]; then
