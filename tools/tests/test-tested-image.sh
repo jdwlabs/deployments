@@ -916,6 +916,38 @@ pushed 2026-01-01T00:00:00Z
 STARTED=$(at 2026-03-11T00:00:00Z) record true
 assert_eq "record: F1 a tag not pushed since that run began is recorded" "$(recorded)" "$(hex 3)  org/api $(hex 13)  org/web "
 
+# In both cases below only the commit that cannot be read differs, so that
+# passing it over would give the record. The window opens after the first one.
+march=$(at 2026-03-10T00:00:00Z)
+# An app list that Argo CD may accept and this script refuses.
+from "$RAN"
+nonpin "1.0.2@$(digest 5)"; on_main 2026-01-03T00:00:00Z settled
+nonpin "1.0.2@$(digest 4)"
+sed -i '0,/values-non.yaml/s//values-non.yaml\n    extra: x/' argocd/non/config.yaml
+on_main 2026-03-01T00:00:00Z "odd list"
+git checkout -q "$RAN" -- argocd/non/config.yaml
+nonpin "1.0.2@$(digest 5)"; on_main 2026-03-02T00:00:00Z back
+STARTED=$march record true
+assert_eq "record: F3 an app list this script refuses hides nothing" "$(recorded)" ""
+assert_has "record: F3 and says why" "cannot be rendered" "$WORK_DIR/out"
+
+# A tool that fails once, on the commit that holds the other build.
+from "$RAN"
+nonpin "1.0.2@$(digest 5)"; on_main 2026-01-03T00:00:00Z settled
+nonpin "1.0.2@$(digest 4)"; on_main 2026-03-01T00:00:00Z other
+nonpin "1.0.2@$(digest 5)"; on_main 2026-03-02T00:00:00Z back
+cat > "$WORK_DIR/bin/helm" <<HELM
+#!/usr/bin/env bash
+if [ "\$1" = template ] && [ ! -e "$WORK_DIR/failed-once" ] && grep -q "$(digest 4)" charts/api/values-non.yaml; then
+  touch "$WORK_DIR/failed-once"; exit 1
+fi
+exec $(command -v helm) "\$@"
+HELM
+chmod +x "$WORK_DIR/bin/helm"
+STARTED=$march record true
+only_web "F3 a helm failure on a past commit" "cannot be rendered"
+rm "$WORK_DIR/bin/helm" "$WORK_DIR/failed-once"
+
 # ----------------------------------------------------------------- settle ----
 
 cat > "$WORK_DIR/bin/sleep" <<'SLEEP'
