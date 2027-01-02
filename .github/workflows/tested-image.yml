@@ -1,0 +1,54 @@
+name: Tested Image
+
+# Blocks a pull request that puts an image into prd which has not passed the
+# tests on non. See docs/prd-promotion.md.
+#
+# pull_request_target, so the check that runs is main's, not the pull request's
+# own edit of it. Nothing from the pull request is executed: its commits are
+# fetched as data and its charts are only rendered, with no token in reach of
+# helm.
+on:
+  pull_request_target:
+    branches:
+      - main
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - edited
+
+permissions: {}
+
+concurrency:
+  group: tested-image-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  # The job name is the required status check context.
+  tested-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - name: Checkout the base branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e  # v5.1.0
+
+      - name: Require a test record for every new prd image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch -q origin "refs/pull/${PR}/head"
+          bash tools/tested-image.sh check "$BASE_SHA" "$HEAD_SHA"
