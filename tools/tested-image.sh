@@ -312,10 +312,7 @@ on_non_since() { # <chart> <image> <version> <images-now> <horizon> <pull-policy
       *) return 1 ;;
     esac
     rc=0
-    if [ "$closed" -eq 1 ]; then
-      # Past the window only the start of the run it opens in is looked for.
-      [ "$held" -eq 1 ] || break
-    else
+    if [ "$closed" -eq 0 ]; then
       awk -v version="$3" '
         NR == FNR { now[$1] = 1; next }
         !($1 in now) {
@@ -353,8 +350,11 @@ on_non_since() { # <chart> <image> <version> <images-now> <horizon> <pull-policy
     # The first commit older than the window was on non when it opened. Only a
     # tag can be pushed again, so a digest needs nothing older than that.
     if [ "$current" -eq 0 ] && [ "$time" -lt $((since - REUSE_WINDOW)) ]; then
-      if [ "$held" -eq 0 ] || [[ "$2" =~ $DIGEST_RE ]]; then break; fi
+      if [[ "$2" =~ $DIGEST_RE ]]; then break; fi
       closed=1
+      # A pod from an earlier run survives every return to the tag, so the walk
+      # ends only where non ran something else for a whole window.
+      if [ "$held" -eq 0 ] && [ "$time" -lt $((first - REUSE_WINDOW)) ]; then break; fi
     fi
   done < "$WORK/moves"
   printf '%s %s %s' "$since" "$first" "$cached"

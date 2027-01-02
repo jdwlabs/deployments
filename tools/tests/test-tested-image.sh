@@ -971,6 +971,17 @@ echo 1.0.3 > "$SERVED/api"
 STARTED=$(at 2026-04-11T00:00:00Z) record true
 assert_eq "record: a version released a window after the move is recorded" "$(recorded)" "$(hex 5)  org/api $(hex 13)  org/web "
 
+# The run live when the window opens began with a return to the tag, which
+# restarted nothing.
+from "$RAN"
+pushed 2026-01-03T00:00:00Z
+appver 1.0.3; on_main 2026-01-04T00:00:00Z up
+appver 1.0.2; on_main 2026-01-05T00:00:00Z back
+appver 1.0.3; on_main 2026-02-10T00:00:00Z "up again"
+appver 1.0.2; on_main 2026-02-11T00:00:00Z "back again"
+STARTED=$(at 2026-02-12T00:00:00Z) record true
+only_web "a tag pushed again before two failed releases" "was pushed after"
+
 # ----------------------------------------------------------------- settle ----
 
 cat > "$WORK_DIR/bin/sleep" <<'SLEEP'
