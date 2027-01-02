@@ -171,19 +171,31 @@ hold:
 - those 30 days include what non already had when they began, even if the
   commit that put it there is older;
 - every commit read for these rules that was still what `main` said no more than
-  30 days and 10 minutes before the first suite started renders. One that does
-  not may have held another reference, so the record is refused. A new release does not help:
-  no version of that chart is recorded until a new E2E run starts its tests more than that long
-  after the commit that replaced it. It is every chart when what broke is shared:
-  `charts/common`, an app list under `argocd/`, a symlink or submodule anywhere
-  under `charts/` or `argocd/`, or a `.gitattributes` anywhere that sets
-  `filter`, `ident` or `working-tree-encoding`. The history is rendered with
-  the script and Helm of today, so a change to either can do the same.
-  Re-running only the `record` job keeps the old start time.
-  An image non has replaced by then gets no record from this. A passing failure,
-  such as of the runner, clears with a new run. A commit replaced longer ago
-  than that and that cannot be rendered is named in the log and passed over. A commit with no app for the
-  chart on non, before it existed or after it was removed, is not such a commit;
+  30 days and 10 minutes before the first suite started either renders, or
+  cannot have run the version. One that does not render may have held another
+  build of it, so it is searched as plain text, and the record is refused unless
+  all of this is true of that commit:
+  - the version, without a leading `v`, appears nowhere under `charts/` or
+    `argocd/`, including inside a longer version;
+  - every `@sha256:` there has a tag before it, since a digest alone names no
+    version;
+  - nothing there points outside what was searched: no `../` under `argocd/`, no
+    remote chart dependency, symlink, submodule or chart archive.
+
+  So after a broken change is repaired, a newly released version is recorded at
+  once. A version the broken commit names, which includes one released while
+  `main` was still broken, or a number that happens to appear anywhere in the
+  charts, gets no record until a new E2E run starts its tests more than 30 days
+  and 10 minutes after the commit that replaced the broken one: release the next
+  one. A break that the search cannot see past, such as a symlink, still holds
+  every version that long, for every chart if it is under `charts/common` or
+  `argocd/`. The history is rendered with the script and Helm of today, so a
+  change to either can make old commits unreadable too. Re-running only the
+  `record` job keeps the old start time. A passing failure, such as of the
+  runner, clears with a new run. A commit replaced longer ago than that and that
+  cannot be rendered is named in the log and passed over. A commit with no app
+  for the chart on non, before it existed or after it was removed, is not such a
+  commit;
 - without a digest in the reference, it has `pullPolicy: Always`, and Docker Hub
   says the tag was last pushed *before* the earliest commit at which non
   rendered it. The history is read back until non ran something else for 30 days
@@ -300,11 +312,17 @@ history.
     the margin for a reference whose version is already served, looks finished;
   - that no older build of the same version survives from more than 30 days
     back (releases that never became ready, one or several in a row, for that
-    long keep the pods from before them), or from a change to non made outside this repository;
+    long keep the pods from before them, and so can a commit replaced that long
+    ago that Argo CD rendered and this script cannot), or from a change to non
+    made outside this repository;
   - what servicediscovery runs beyond its pod spec, which is where it takes the
     version it reports from;
   - that the pods answering with that version run that tag. Another tag whose
     build reports the same version is not told apart from it;
+  - that a commit which cannot be rendered did not run the version it does not
+    spell out: one put together from parts by a template, written with YAML
+    escapes, reached through a reference with no tag and no digest, or supplied
+    by something outside this repository;
   - that a move between chart folders is seen when two non apps share a folder.
     The move is noticed only if no non app used the chart's folder at that
     commit. Each non app has its own folder today.
