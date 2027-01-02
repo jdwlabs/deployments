@@ -34,15 +34,11 @@ with releases whose chart content did not change.
    runs on `main`; a dispatch with `-f canary=version` or
    `-f canary=credentials` forces a failure to prove the gate can go red.
    A second job, `ui-live`, waits for the same versions and then runs the
-   browser suite from the digest-pinned `platform-e2e-ui` image. It is
-   informative: `continue-on-error` keeps a red browser run from failing the
-   run, so read the job itself, not the run's colour. Promotion still waits for
-   the job to finish, and cancelling the run cancels promotion too. It uploads
-   nothing.
-   Make it blocking by removing that line, once it has stayed green across
-   real releases. It already decides one thing: without a browser pass, no
-   [test record](#only-a-tested-image-reaches-prd) is written for a frontend or
-   servicediscovery.
+   browser suite from the digest-pinned `platform-e2e-ui` image. A red
+   browser run fails the run, so no promotion is proposed for any chart,
+   backends included. Cancelling the run cancels promotion too. Without a
+   browser pass, no [test record](#only-a-tested-image-reaches-prd) is written
+   for a frontend or servicediscovery. It uploads nothing.
    A third job, `record`, then signs the digests that passed.
 3. On E2E **success** of a run on `main`, `Promote PRD` runs (it also
    supports direct `workflow_dispatch`, the only path for a chart that is not
@@ -688,9 +684,8 @@ remotes-API contract. They crossed onto the current line together, and they
 move as a set whenever that contract changes:
 
 1. Verify in non that the shell and all remotes work as a set. The browser
-   tests cover part of this. They do not stop the proposal, but no frontend or
-   servicediscovery gets a test record without them, so its `tested-image`
-   check fails: read the `ui-live` job.
+   tests cover part of this, and a red run stops the proposal: read the
+   `ui-live` job.
 2. Promote the set in one coordinated window: one bot PR per app (reviewable
    independently), merged consecutively, with ArgoCD expected to converge
    within the window. Schedule in a low-traffic period.
