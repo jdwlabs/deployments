@@ -145,4 +145,4 @@ e2eGate:
   # The same image as the gate that decides promotion.
   image:
     repository: ghcr.io/jdwlabs/platform-e2e-api
-    tag: 0.0.11@sha256:06ac4d5ab5f192b55544807800eb858228ee008bd417a658411300f6c05ea785
+    tag: 0.0.18@sha256:4f2a7b0d89f2390ccab7196594f937f478aee9d02b68cc85502d0c1eac44bc81
