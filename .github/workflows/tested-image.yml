@@ -3,14 +3,17 @@ name: Tested Image
 # Blocks a pull request that puts an image into prd which has not passed the
 # tests on non. See docs/prd-promotion.md.
 #
-# pull_request_target, so the check that runs is main's, not the pull request's
-# own edit of it. Nothing from the pull request is executed: its commits are
-# fetched as data and its charts are only rendered, in a step that has no token.
+# pull_request, because GitHub blocks pull_request_target on public repositories.
+# So this file is read from the pull request, and an edit of it there would count
+# at once: CODEOWNERS and the review gate ruleset keep such an edit from merging
+# without the owner. Everything else is main's: the script is checked out from
+# main, and the pull request's commits are only fetched as data and rendered, in
+# a step that has no token.
 #
 # No concurrency group: a cancelled run leaves a check that the release bot
 # reads as a failure.
 on:
-  pull_request_target:
+  pull_request:
     branches:
       - main
     types:

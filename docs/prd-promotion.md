@@ -242,8 +242,13 @@ run on a `main` commit, and a file in the repository needs a writer to `main`.
 ### The check
 
 The `tested-image` job (`.github/workflows/tested-image.yml`) runs `main`'s
-copy of the workflow and script, and reads the pull request only as data. Its
-first step renders, with no token; its second asks GitHub for the records.
+copy of the script and reads the pull request's commits only as data. Its first
+step renders, with no token; its second asks GitHub for the records.
+
+The workflow file itself comes from the pull request, because GitHub blocks
+`pull_request_target` on public repositories. A pull request that edits it runs
+its own edit, so **look at the diff of `.github/` before approving**: no such
+edit merges without the code owner.
 
 It renders as the tenant's ApplicationSet in `platform` does: every app of every
 `argocd/*/config.yaml` (`*` also matches `/`), each with its own value files in

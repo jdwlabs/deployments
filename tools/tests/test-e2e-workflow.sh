@@ -231,8 +231,14 @@ assert_eq "record step: a process left running does not hold the step open" "$((
 
 GATE="${ROOT}/.github/workflows/tested-image.yml"
 assert_eq "the required check context is tested-image" "$(yq -o=json -I=0 '.jobs | keys' "$GATE")" '["tested-image"]'
-assert_eq "the check runs main's copy of the workflow" "$(yq -o=json -I=0 '.on | keys' "$GATE")" '["pull_request_target"]'
-assert_eq "the check runs on every pull request to main" "$(yq '.on.pull_request_target | has("paths")' "$GATE")" "false"
+assert_eq "the check uses an event that GitHub allows here" "$(yq -o=json -I=0 '.on | keys' "$GATE")" '["pull_request"]'
+assert_eq "the check runs on every pull request to main" "$(yq '.on.pull_request | has("paths") or has("paths-ignore")' "$GATE")" "false"
+# The pull request's own copy of the workflow runs, so only the owner may let an
+# edit of it in.
+assert_eq "an edit of the check needs the owner" \
+  "$(awk '$1 == "/.github/" {print $2}' "${ROOT}/.github/CODEOWNERS")" "@jdwillmsen"
+assert_eq "an edit of its script needs the owner" \
+  "$(awk '$1 == "/tools/tested-image.sh" {print $2}' "${ROOT}/.github/CODEOWNERS")" "@jdwillmsen"
 assert_eq "the check checks out main as it is now, never the head"   "$(yq '.jobs["tested-image"].steps[0].with.ref' "$GATE")" 'refs/heads/main'
 assert_eq "nothing relies on the event's base commit, which can be old" "$(yq '.jobs["tested-image"] | .. | select(tag == "!!str") | select(test("base.sha"))' "$GATE")" ""
 
