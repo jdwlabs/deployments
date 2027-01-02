@@ -186,11 +186,10 @@ hold:
   chart on non, before it existed or after it was removed, is not such a commit;
 - without a digest in the reference, it has `pullPolicy: Always`, and Docker Hub
   says the tag was last pushed *before* the earliest commit at which non
-  rendered it, among those that were live in the 30 days before it last moved to
-  it. The run that was live when those days began is followed back to where it
-  started. Going back to a tag, by a revert or by repairing a broken chart, does
+  rendered it. The history is read back until non ran something else for 30 days
+  on end: going back to a tag, by a revert or by repairing a broken chart, does
   not restart pods that are still running it, so such a pod can hold what the
-  tag named that much earlier. A tag pushed since gets no record: release a new
+  tag named many releases earlier. A tag pushed since gets no record: release a new
   version. So does a tag that any of those commits ran without
   `pullPolicy: Always`, which a node may have served from its cache.
 
