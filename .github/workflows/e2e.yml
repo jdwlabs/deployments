@@ -288,7 +288,7 @@ jobs:
     # tested-image check.
     continue-on-error: true
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     permissions:
       contents: read
       id-token: write
@@ -314,14 +314,19 @@ jobs:
         id: digests
         # Running into the job limit cancels the run, which continue-on-error
         # does not forgive.
-        timeout-minutes: 7
+        timeout-minutes: 8
         env:
+          # Inside the step's limit, so that what is finished by then is signed.
+          RECORD_LIMIT: 7m
           UI_PASSED: ${{ needs.ui-live.outputs.passed }}
           API_STARTED: ${{ needs.api-gate.outputs.started }}
           UI_STARTED: ${{ needs.ui-live.outputs.started }}
         run: |
           rc=0
-          bash tools/tested-image.sh record .github/e2e-version-targets "$RUNNER_TEMP/tested.txt" || rc=$?
+          timeout -s KILL "$RECORD_LIMIT" bash tools/tested-image.sh record .github/e2e-version-targets "$RUNNER_TEMP/tested.txt" || rc=$?
+          if [ "$rc" -eq 137 ]; then
+            echo "::error::the record was stopped, most likely at its ${RECORD_LIMIT} limit. What it lists above as tested on non is still signed. A chart with neither that line nor a warning saying why not was not judged, and has no record. Run E2E again; if it stops at the same place, raise RECORD_LIMIT and the two limits above it in a pull request, then run E2E."
+          fi
           if [ -s "$RUNNER_TEMP/tested.txt" ]; then
             echo "found=true" >> "$GITHUB_OUTPUT"
           fi

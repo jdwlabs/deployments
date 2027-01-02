@@ -473,7 +473,9 @@ record() {
       printf '%s  %s\n' "${digest#sha256:}" "$(repository_of "$image")" >> "$out"
       echo "[$chart] tested on non: $(repository_of "$image")@${digest}"
     done < "$WORK/images-$chart"
-    sort -u -o "$out" "$out"
+    # The caller may kill this at its time limit and sign what is there, so the
+    # list is never rewritten in place.
+    sort -u "$out" > "$out.sorting" && mv "$out.sorting" "$out"
   done < "$WORK/expected"
   return "$failed"
 }
