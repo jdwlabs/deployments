@@ -190,7 +190,8 @@ hold:
   started. Going back to a tag, by a revert or by repairing a broken chart, does
   not restart pods that are still running it, so such a pod can hold what the
   tag named that much earlier. A tag pushed since gets no record: release a new
-  version.
+  version. So does a tag that any of those commits ran without
+  `pullPolicy: Always`, which a node may have served from its cache.
 
 The commit times are those GitHub gives a commit when it is rebased onto
 `main`, which is what makes them the time non could first see it.

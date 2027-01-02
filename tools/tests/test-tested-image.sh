@@ -954,6 +954,8 @@ sed -i 's/Always/IfNotPresent/' charts/api/values-non.yaml; on_main 2026-01-03T0
 sed -i 's/IfNotPresent/Always/' charts/api/values-non.yaml; on_main 2026-01-09T23:55:00Z always
 STARTED=$recent record true
 only_web "F4 a pull policy changed just before the tests" "before the tests started"
+STARTED=$(at 2026-01-12T00:00:00Z) record true
+only_web "a tag non ran from the node cache lately" "without pullPolicy Always"
 # ----------------------------------------------------------------- settle ----
 
 cat > "$WORK_DIR/bin/sleep" <<'SLEEP'
