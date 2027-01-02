@@ -178,7 +178,7 @@ jobs:
         uses: azure/setup-helm@v5.1.0
         with:
           # The version the gate renders with; see tested-image.yml.
-          version: v4.2.1
+          version: v4.3.3
       - name: Tested-image gate tests
         run: bash tools/tests/test-tested-image.sh
 
