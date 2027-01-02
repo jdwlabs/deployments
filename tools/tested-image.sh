@@ -196,7 +196,7 @@ prd_images() { # <rev> <out> [<chart>]
 }
 
 # The record reads the images of non's own objects, which are no part of what prd
-# runs. A commit where they cannot be read would block records long after its
+# runs. A commit where they cannot be read can hold back records long after its
 # repair, so it must not reach main. Only the apps whose history the record would
 # read this change in are checked, so that one already broken on main does not
 # hold up changes to the others.

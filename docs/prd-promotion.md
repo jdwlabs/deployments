@@ -274,8 +274,8 @@ what a non app places in `jdwlabs-non`, and fails when that cannot be read. It
 does so for the apps where the change touches `argocd/`, `charts/common` or the
 app's own chart folder, which are the paths the `record` job reads history by.
 Those images need no record. The `record` job reads them, and a commit it cannot
-read [blocks records](#the-record) after its repair too. While `main` is in that
-state for an app, a pull request fails this check if it touches one of those
+read can still [hold back records](#the-record) after its repair. While `main` is
+in that state for an app, a pull request fails this check if it touches one of those
 paths for the app without repairing it. Docs, and changes to other charts, such
 as their prd rollback, still pass.
 
