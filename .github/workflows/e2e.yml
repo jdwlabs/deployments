@@ -317,15 +317,28 @@ jobs:
         timeout-minutes: 8
         env:
           # Inside the step's limit, so that what is finished by then is signed.
-          RECORD_LIMIT: 7m
+          RECORD_LIMIT_SECONDS: 420
           UI_PASSED: ${{ needs.ui-live.outputs.passed }}
           API_STARTED: ${{ needs.api-gate.outputs.started }}
           UI_STARTED: ${{ needs.ui-live.outputs.started }}
         run: |
           rc=0
-          timeout -s KILL "$RECORD_LIMIT" bash tools/tested-image.sh record .github/e2e-version-targets "$RUNNER_TEMP/tested.txt" || rc=$?
-          if [ "$rc" -eq 137 ]; then
-            echo "::error::the record was stopped, most likely at its ${RECORD_LIMIT} limit. What it lists above as tested on non is still signed. A chart with neither that line nor a warning saying why not was not judged, and has no record. Run E2E again; if it stops at the same place, raise RECORD_LIMIT and the two limits above it in a pull request, then run E2E."
+          SECONDS=0
+          # Some implementations of timeout kill only the script and leave what
+          # it started running, which would hold the step's log open. Nothing
+          # but the script itself writes the list.
+          log="$RUNNER_TEMP/record.log"
+          timeout -s KILL "$RECORD_LIMIT_SECONDS" bash tools/tested-image.sh record .github/e2e-version-targets "$RUNNER_TEMP/tested.txt" > "$log" 2>&1 || rc=$?
+          cat "$log"
+          # The exit code of a stopped command differs between timeout
+          # implementations and can also be the script's own, so the clock says
+          # whether the limit was reached. 1 is the script's own failure, which
+          # it has explained.
+          unfinished="What it lists above as tested on non is still signed. A chart with neither that line nor a warning saying why not was not judged, and has no record."
+          if [ "$rc" -ne 0 ] && [ "$SECONDS" -ge "$RECORD_LIMIT_SECONDS" ]; then
+            echo "::error::the record was stopped at its limit of ${RECORD_LIMIT_SECONDS}s. ${unfinished} Run E2E again; if it stops at the same place, raise RECORD_LIMIT_SECONDS and the two limits above it in a pull request, then run E2E."
+          elif [ "$rc" -gt 1 ]; then
+            echo "::error::the record ended with exit code ${rc} before its limit, for example for lack of memory. ${unfinished} Run E2E again."
           fi
           if [ -s "$RUNNER_TEMP/tested.txt" ]; then
             echo "found=true" >> "$GITHUB_OUTPUT"
