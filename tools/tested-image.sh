@@ -251,7 +251,8 @@ non_images() { # <rev> <chart>
   [ "$found" -eq 1 ] || { cannot "no app on non deploys ${2}."; return 3; }
 }
 
-# Prints the commit time since which non has rendered exactly <image>, then the
+# Prints the commit time since which non has rendered exactly <image>, under the
+# same <pull-policy> when only a tag names its content, then the
 # earliest commit time the walk saw it at: pods from then may still be running,
 # because going back to a reference does not restart them. Fails
 # with status 2 when non rendered another reference of the same version shortly
@@ -260,8 +261,8 @@ non_images() { # <rev> <chart>
 # on non at <horizon> or later: it may hold such a reference. One replaced before
 # then is passed over, so that a commit broken for good does not block the chart
 # for ever.
-on_non_since() { # <chart> <image> <version> <images-now> <horizon>
-  local sha time since="" first="" current=1 closed=0 held rc ended next=""
+on_non_since() { # <chart> <image> <version> <images-now> <horizon> <pull-policy>
+  local sha time since="" first="" current=1 closed=0 held same rc ended next=""
   git log --format='%H %ct' HEAD -- argocd "charts/$1" charts/common > "$WORK/moves" || return 1
   while read -r sha time; do
     # What a commit put on non stayed there until the next one replaced it.
@@ -313,7 +314,18 @@ on_non_since() { # <chart> <image> <version> <images-now> <horizon>
     fi
     if [ "$held" -eq 1 ] && { [ -z "$first" ] || [ "$time" -lt "$first" ]; }; then first="$time"; fi
     if [ "$current" -eq 1 ]; then
-      if [ "$held" -eq 1 ]; then since="$time"; else current=0; fi
+      same="$held"
+      # Under another policy the pods may have taken the tag from a node's cache.
+      if [ "$same" -eq 1 ] && ! [[ "$2" =~ $DIGEST_RE ]]; then
+        rc=0
+        awk -v image="$2" -v policy="$6" '$1 == image && $2 == policy { found = 1 } END { exit !found }' "$WORK/then" || rc=$?
+        case "$rc" in
+          0) ;;
+          1) same=0 ;;
+          *) return 1 ;;
+        esac
+      fi
+      if [ "$same" -eq 1 ]; then since="$time"; else current=0; fi
       [ -n "$since" ] || return 1
     fi
     # The first commit older than the window was on non when it opened. Only a
@@ -347,7 +359,7 @@ digest_on_non() { # <chart> <image> <pull-policy> <version> <images-now>
   [ "$tag" = "$version" ] || { skip "$chart" "renders ${image}, but the run waited for ${version}." >&2; return 1; }
 
   started=$(tests_started)
-  found=$(on_non_since "$chart" "$image" "$version" "$now" $((${started:-0} - REUSE_WINDOW - ROLLOUT_MARGIN))) || rc=$?
+  found=$(on_non_since "$chart" "$image" "$version" "$now" $((${started:-0} - REUSE_WINDOW - ROLLOUT_MARGIN)) "$policy") || rc=$?
   if [ "$rc" -eq 2 ]; then
     skip "$chart" "non recently ran another reference of version ${version}, and the served version cannot tell them apart. Release a new version." >&2
     return 1
