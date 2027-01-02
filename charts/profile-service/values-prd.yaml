@@ -21,7 +21,7 @@ image:
   # republished tag once left nodes serving a build older than the tag claimed,
   # under a pull policy that never re-checked. The digest makes the pull
   # deterministic whatever the tag later points at.
-  tag: "0.0.22@sha256:3e952d2a7c5e99f2f6f757881a46f348c8e98a62030018dd740d8a48650614f4"
+  tag: "0.0.26@sha256:17b5904c7b55c911d92bc2880af209b992d9656d5e47ddb232d397ee0537de6c"
 
 envs:
   # The same cluster, database and JDBC URL usersrole reads; the service parses
