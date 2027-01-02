@@ -94,7 +94,7 @@ assert_has "module-federation chart: revert order" "revert them in reverse order
 assert_lacks "tag is appVersion: no other-tag note" "This tag is not the chart's" "$WORK_DIR/body"
 
 run servicediscovery "$NEW"
-assert_has "servicediscovery: only the browser tests reach it" "may have failed or not run, and **that does not stop this pull request**" "$WORK_DIR/body"
+assert_has "servicediscovery: a red browser run blocks it too" "if they did not pass, the \`tested-image\` check on this pull request fails." "$WORK_DIR/body"
 assert_lacks "servicediscovery: no route warning" "another service may answer" "$WORK_DIR/body"
 BACKED=false run servicediscovery "$NEW"
 assert_lacks "servicediscovery by hand: no route warning" "another service may answer" "$WORK_DIR/body"
