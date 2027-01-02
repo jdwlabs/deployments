@@ -251,6 +251,33 @@ non_images() { # <rev> <chart>
   [ "$found" -eq 1 ] || { cannot "no app on non deploys ${2}."; return 3; }
 }
 
+absent() { # <git-grep-argument>...
+  local rc=0
+  git grep -q "$@" || rc=$?
+  [ "$rc" -eq 1 ]
+}
+
+# True when nothing committed at <commit> names <version>, so that a commit which
+# cannot be rendered cannot have put another build of it on non. Whatever could
+# bring in content that is not searched here, and a digest without a tag, count
+# as naming it.
+never_named() { # <commit> <version>
+  local number="${2#v}" rc=0
+  [ -n "$number" ] || return 1
+  absent -F -e "$number" "$1" -- argocd charts || return 1
+  # A value file outside the chart folder, or a chart from elsewhere.
+  absent -F -e '../' "$1" -- argocd || return 1
+  absent -E -e '(https?|oci)://' "$1" -- ':(glob)charts/*/Chart.yaml' || return 1
+  git ls-tree -r "$1" -- argocd charts > "$WORK/entries-then" || return 1
+  awk '$1 !~ /^100/ || /\.(tgz|tar\.gz)$/ { found = 1 } END { exit found }' "$WORK/entries-then" || return 1
+  git grep -h -F -e '@sha256:' "$1" -- argocd charts > "$WORK/pins" || rc=$?
+  [ "$rc" -le 1 ] || return 1
+  sed -E "s/(tag:[[:space:]]*[\"']?|:)[A-Za-z0-9_][A-Za-z0-9._-]*@sha256://g" "$WORK/pins" > "$WORK/bare" || return 1
+  rc=0
+  grep -qF '@sha256:' "$WORK/bare" || rc=$?
+  [ "$rc" -eq 1 ]
+}
+
 # Prints the commit time since which non has rendered exactly <image>, under the
 # same <pull-policy> when only a tag names its content, then the
 # earliest commit time the walk saw it at: pods from then may still be running,
@@ -259,10 +286,10 @@ non_images() { # <rev> <chart>
 # with status 2 when non rendered another reference of the same version shortly
 # before: old pods could still serve it, and the version would not tell. Fails
 # with status 4, printing the commit, when one that cannot be rendered was still
-# on non at <horizon> or later: it may hold such a reference. One replaced before
-# then is passed over, so that a commit broken for good does not block the chart
-# for ever. Fails with status 5, printing the commit, when one ran the app from
-# another chart folder.
+# on non at <horizon> or later and may have named the version. One replaced before
+# then, or naming no such version, is passed over, so that a commit broken for
+# good does not block the chart for ever. Fails with status 5, printing the
+# commit, when one ran the app from another chart folder.
 on_non_since() { # <chart> <image> <version> <images-now> <horizon> <pull-policy>
   local sha time since="" first="" cached=no current=1 closed=0 held same rc ended next=""
   git log --format='%H %ct' HEAD -- argocd "charts/$1" charts/common > "$WORK/moves" || return 1
@@ -295,10 +322,14 @@ on_non_since() { # <chart> <image> <version> <images-now> <horizon> <pull-policy
         ;;
       *)
         if [ -z "$ended" ] || [ "$ended" -ge "$5" ]; then
-          printf '%s' "$sha"
-          return 4
+          if ! never_named "$sha" "$3"; then
+            printf '%s' "$sha"
+            return 4
+          fi
+          echo "::warning::[$1] commit ${sha} cannot be rendered, but nothing in it names version ${3}, so it is passed over." >&2
+        else
+          echo "::warning::[$1] commit ${sha} cannot be rendered and was replaced too long ago to refuse a record, so it is passed over." >&2
         fi
-        echo "::warning::[$1] commit ${sha} cannot be rendered and was replaced too long ago to refuse a record, so it is passed over." >&2
         current=0
         [ -n "$since" ] || return 1
         # Whatever was there before it is still to be read.
@@ -391,7 +422,7 @@ digest_on_non() { # <chart> <image> <pull-policy> <version> <images-now>
     return 1
   fi
   if [ "$rc" -eq 4 ]; then
-    skip "$chart" "commit ${found} cannot be rendered, so it may have run another reference of version ${version} on non. A new release does not help. Run the E2E workflow anew: that clears a passing failure, and otherwise only once its tests start more than $((REUSE_WINDOW / 86400)) days and $((ROLLOUT_MARGIN / 60)) minutes after the change that replaced that commit." >&2
+    skip "$chart" "commit ${found} cannot be rendered and may have named version ${version}, so it may have run another reference of it on non. Release a new version. Running the E2E workflow anew clears a passing failure; this version is otherwise recorded only once its tests start more than $((REUSE_WINDOW / 86400)) days and $((ROLLOUT_MARGIN / 60)) minutes after the change that replaced that commit." >&2
     return 1
   fi
   read -r since first cached <<< "$found"

@@ -822,7 +822,7 @@ on_main 2026-01-04T00:00:00Z undone
 edge=$(($(date -d 2026-01-04T00:00:00Z +%s) + 30 * 86400 + 600))
 STARTED=$edge record true
 only_web "a commit that cannot be rendered, replaced a window and a margin ago" "cannot be rendered"
-assert_has "record: and says that a new release does not help" "A new release does not help" "$WORK_DIR/out"
+assert_has "record: and asks for a new version" "Release a new version" "$WORK_DIR/out"
 STARTED=$((edge + 1)) record true
 assert_eq "record: an older one does not block the chart" "$(recorded)" "$(hex 3)  org/api $(hex 13)  org/web "
 assert_has "record: and is named" "commit $BAD cannot be rendered and was replaced too long ago" "$WORK_DIR/out"
@@ -947,6 +947,66 @@ chmod +x "$WORK_DIR/bin/helm"
 STARTED=$march record true
 only_web "F3 a helm failure on a past commit" "cannot be rendered"
 rm "$WORK_DIR/bin/helm" "$WORK_DIR/failed-once"
+
+# ----------------------------------- a commit that cannot be rendered ----
+
+# A broken shared chart, repaired, and then the next version released. <break>
+# adds to the broken commit what is meant to hold that version back.
+repaired() { # <break-command>...
+  from "$RAN"
+  mkdir -p charts/common
+  printf 'apiVersion: v2\nname: common\nversion: 0.1.0\ntype: library\n' > charts/common/Chart.yaml
+  printf 'dependencies:\n  - name: common\n    version: 0.1.0\n    repository: file://../common\n' >> charts/api/Chart.yaml
+  mkdir -p charts/common/templates
+  echo '{{/* shared */}}' > charts/common/templates/_h.tpl
+  on_main 2026-01-03T00:00:00Z shared
+  echo '{{ define "x" }}' > charts/common/templates/_h.tpl
+  "$@"
+  on_main 2026-01-04T00:00:00Z broken
+  BAD=$(git rev-parse HEAD)
+  git rm -rq --ignore-unmatch charts/common/extra charts/common/extra.tgz charts/apiold > /dev/null
+  git checkout -q HEAD~1 -- charts argocd
+  on_main 2026-01-05T00:00:00Z repaired
+  appver 1.0.3; on_main 2026-01-06T00:00:00Z release
+  echo 1.0.3 > "$SERVED/api"
+  printf '{"digest":"%s","tag_last_pushed":"2026-01-05T12:00:00Z"}\n' "$(digest 7)" > "$HUB/org_api_tags_1.0.3"
+  STARTED=$(at 2026-01-07T00:00:00Z) record true
+}
+says() { echo "$1" > charts/common/extra; }
+
+repaired true
+assert_eq "record: a version released after a repair is recorded" "$(recorded)" "$(hex 7)  org/api $(hex 13)  org/web "
+assert_has "record: and the broken commit is named" "commit $BAD cannot be rendered, but nothing in it names version 1.0.3" "$WORK_DIR/out"
+repaired says "tag: other@sha256:$(hex 9)"
+assert_eq "record: a tagged digest of another version does not hold it back" "$(recorded)" "$(hex 7)  org/api $(hex 13)  org/web "
+
+held() { # <name> <break-command>...
+  local name="$1"
+  shift
+  repaired "$@"
+  only_web "$name" "cannot be rendered"
+}
+elsewhere() { mkdir -p charts/apiold; echo 'appVersion: "1.0.3"' > charts/apiold/Chart.yaml; }
+listed() { echo '# 1.0.3' >> argocd/non/config.yaml; }
+link() { ln -s ../api/values.yaml charts/common/extra; }
+gitlink() { git update-index --add --cacheinfo "160000,$RAN,charts/common/extra"; mkdir -p charts/common/extra; }
+held "the version in the broken chart's own files" appver 1.0.3
+held "the version as a quoted value" says 'tag: "1.0.3"'
+held "the version with a v before it" says 'tag: v1.0.3'
+held "a longer version that contains it" says 'tag: 1.0.30-rc1'
+held "the version in another chart folder" elsewhere
+held "the version in the app list" listed
+held "a digest without a tag" says "image: org/api@sha256:$(hex 9)"
+held "a digest without a tag beside a tagged one" says "a: x:2@sha256:$(hex 1) b: org/api@sha256:$(hex 9)"
+held "a value file outside the chart folder" eval 'echo "# ../../other.yaml" >> argocd/non/config.yaml'
+held "a remote chart" eval 'printf "  - name: r\n    repository: https://charts.example\n" >> charts/api/Chart.yaml'
+# These two make the commit unreadable for web too, whose version it names.
+for kind in link gitlink; do
+  repaired "$kind"
+  assert_eq "record: a $kind under charts/common holds every chart that commit names" "$(recorded)" ""
+  assert_has "record: a $kind: says why" "cannot be rendered" "$WORK_DIR/out"
+done
+held "a chart archive" eval 'echo x > charts/common/extra.tgz'
 
 # The tested pods may have used a node's cached build.
 from "$RAN"
