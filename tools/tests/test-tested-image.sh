@@ -982,6 +982,21 @@ appver 1.0.2; on_main 2026-02-11T00:00:00Z "back again"
 STARTED=$(at 2026-02-12T00:00:00Z) record true
 only_web "a tag pushed again before two failed releases" "was pushed after"
 
+# A run stopped at its time limit keeps the charts it had finished.
+from "$RAN"
+mkdir -p "$WORK_DIR/slow"
+cat > "$WORK_DIR/slow/curl" <<SLOW
+#!/usr/bin/env bash
+[[ "\${*: -1}" != */org/web/* ]] || sleep 120
+exec "$WORK_DIR/bin/curl" "\$@"
+SLOW
+chmod +x "$WORK_DIR/slow/curl"
+rm -f "$WORK_DIR/tested"
+PATH="$WORK_DIR/slow:$WORK_DIR/bin:$PATH" UI_PASSED=true API_STARTED="$recent" VERSION_FETCH="$WORK_DIR/bin/version" RESOLVER="$WORK_DIR/bin/resolve" \
+  timeout -s KILL 45s bash "$SCRIPT" record "$WORK_DIR/targets" "$WORK_DIR/tested" > "$WORK_DIR/out" 2>&1
+assert_eq "record: stopped part way" "$?" 137
+assert_eq "record: what was finished is listed" "$(recorded)" "$(hex 3)  org/api "
+
 # ----------------------------------------------------------------- settle ----
 
 cat > "$WORK_DIR/bin/sleep" <<'SLEEP'

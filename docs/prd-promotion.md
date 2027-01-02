@@ -196,6 +196,14 @@ hold:
 The commit times are those GitHub gives a commit when it is rebased onto
 `main`, which is what makes them the time non could first see it.
 
+The record has 7 minutes. Reading the history takes longer the longer non has
+served the same images, and charts are judged in the order of
+`.github/e2e-version-targets`. A run stopped there signs what it had finished,
+turns the `record` job red and says so in its log; the other charts have no
+record. Run `E2E` again, and if it stops at the same place raise `RECORD_LIMIT`
+in `e2e.yml`, with the step and job limits above it, in a pull request, which
+the check passes because it changes no image.
+
 A chart that misses one gets a warning in the run and no record; the other
 charts are still recorded. A chart that cannot be rendered, or a signing step
 that fails, turns the `record` job red but not the run, so `Promote PRD` still

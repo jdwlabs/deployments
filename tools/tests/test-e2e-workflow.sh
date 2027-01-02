@@ -3,6 +3,8 @@
 # workflow runs on a pull request, so a rename, a dropped trigger or a leaked
 # artifact would otherwise surface only after merge, as promotion quietly never
 # firing or a password in a public download.
+# The stand-in scripts are written unexpanded on purpose.
+# shellcheck disable=SC2016
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -171,6 +173,26 @@ assert_eq "only the record job can sign"   "$(yq -o=json -I=0 '[.jobs | to_entri
 assert_eq "the record job runs no container" "$(yq '[.jobs.record.steps[].run | select(. != null) | select(test("docker"))] | length' "$E2E")" "0"
 assert_eq "ui-live reports a pass only after the suite step"   "$(yq '.jobs["ui-live"].steps | .[-1].id + " " + .[-2].name' "$E2E")" "passed Run ui-live against non"
 assert_eq "e2e.yml cannot be called by another workflow" "$(yq '.on | has("workflow_call")' "$E2E")" "false"
+# The step that finds the digests, run as written against a stand-in script.
+yq '.jobs.record.steps[] | select(.id == "digests") | .run' "$E2E" > "$WORK_DIR/digests.sh"
+mkdir -p "$WORK_DIR/step/tools"
+digests() { # <stand-in body>
+  printf 'out="$3"\n: > "$out"\n%s\n' "$1" > "$WORK_DIR/step/tools/tested-image.sh"
+  rm -f "$WORK_DIR/tested.txt"; : > "$WORK_DIR/output"
+  (cd "$WORK_DIR/step" && RECORD_LIMIT=2s RUNNER_TEMP="$WORK_DIR" GITHUB_OUTPUT="$WORK_DIR/output" \
+    bash -e -o pipefail "$WORK_DIR/digests.sh") > "$WORK_DIR/step.out" 2>&1
+  rc=$?
+}
+digests 'echo "b  org/b" >> "$out"; echo "a  org/a" >> "$out"'
+assert_eq "record step: a run in time succeeds and signs" "$rc $(cat "$WORK_DIR/output")" "0 found=true"
+assert_eq "record step: and says nothing of a limit" "$(grep -c 'limit' "$WORK_DIR/step.out")" "0"
+digests 'echo "a  org/a" >> "$out"; sleep 30; echo "b  org/b" >> "$out"'
+assert_eq "record step: stopped at the limit, it fails and still signs" "$rc $(cat "$WORK_DIR/output")" "137 found=true"
+assert_eq "record step: only what was finished" "$(cat "$WORK_DIR/tested.txt")" "a  org/a"
+assert_eq "record step: and says what happened" "$(grep -c '::error::the record was stopped' "$WORK_DIR/step.out")" "1"
+digests 'sleep 30'
+assert_eq "record step: stopped with nothing finished, it signs nothing" "$rc $(cat "$WORK_DIR/output")" "137 "
+
 GATE="${ROOT}/.github/workflows/tested-image.yml"
 assert_eq "the required check context is tested-image" "$(yq -o=json -I=0 '.jobs | keys' "$GATE")" '["tested-image"]'
 assert_eq "the check runs main's copy of the workflow" "$(yq -o=json -I=0 '.on | keys' "$GATE")" '["pull_request_target"]'
@@ -182,7 +204,10 @@ assert_eq "nothing relies on the event's base commit, which can be old" "$(yq '.
 # job that hits its own limit cancels the run regardless.
 assert_eq "a failed record job does not fail the run" "$(yq '.jobs.record.continue-on-error' "$E2E")" "true"
 assert_eq "a hanging record fails its step before the job limit" \
-  "$(yq '[.jobs.record.steps[] | select(.id == "digests") | .timeout-minutes < 10] | .[0]' "$E2E")" "true"
+  "$(yq '[.jobs.record.steps[] | select(.id == "digests") | .timeout-minutes] | .[0]' "$E2E")" "8"
+assert_eq "the job leaves room to sign after it" "$(yq '.jobs.record.timeout-minutes' "$E2E")" "12"
+assert_eq "the record is stopped before its step is" \
+  "$(yq '.jobs.record.steps[] | select(.id == "digests") | .env.RECORD_LIMIT' "$E2E")" "7m"
 assert_eq "what could be recorded is signed even after a failure" \
   "$(yq '.jobs.record.steps[] | select((.uses // "") | test("actions/attest")) | .if | test("!cancelled\(\)")' "$E2E")" "true"
 
