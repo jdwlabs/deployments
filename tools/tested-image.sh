@@ -261,7 +261,8 @@ non_images() { # <rev> <chart>
 # with status 4, printing the commit, when one that cannot be rendered was still
 # on non at <horizon> or later: it may hold such a reference. One replaced before
 # then is passed over, so that a commit broken for good does not block the chart
-# for ever.
+# for ever. Fails with status 5, printing the commit, when one ran the app from
+# another chart folder.
 on_non_since() { # <chart> <image> <version> <images-now> <horizon> <pull-policy>
   local sha time since="" first="" cached=no current=1 closed=0 held same rc ended next=""
   git log --format='%H %ct' HEAD -- argocd "charts/$1" charts/common > "$WORK/moves" || return 1
@@ -274,6 +275,17 @@ on_non_since() { # <chart> <image> <version> <images-now> <horizon> <pull-policy
     case "$rc" in
       0) ;;
       3)
+        # The same app under another folder ran something that is not read here.
+        rc=0
+        awk -F'\t' -v ns="$NON_NS" -v chart="charts/$1" '
+          NR == FNR { if ($2 == ns && $3 == chart) name[$1] = 1; next }
+          $2 == ns && ($1 in name) { found = 1 }
+          END { exit !found }' "$WORK/apps-HEAD" "$WORK/apps-$sha" || rc=$?
+        case "$rc" in
+          0) printf '%s' "$sha"; return 5 ;;
+          1) ;;
+          *) return 1 ;;
+        esac
         [ "$closed" -eq 0 ] || break
         # non ran nothing of this chart here, so the clock starts after it.
         current=0
@@ -372,6 +384,10 @@ digest_on_non() { # <chart> <image> <pull-policy> <version> <images-now>
   found=$(on_non_since "$chart" "$image" "$version" "$now" $((${started:-0} - REUSE_WINDOW - ROLLOUT_MARGIN)) "$policy") || rc=$?
   if [ "$rc" -eq 2 ]; then
     skip "$chart" "non recently ran another reference of version ${version}, and the served version cannot tell them apart. Release a new version." >&2
+    return 1
+  fi
+  if [ "$rc" -eq 5 ]; then
+    skip "$chart" "commit ${found} ran the app on non from another chart folder, whose history is not read. This clears for a version non moves to more than $((REUSE_WINDOW / 86400)) days after the app left that folder." >&2
     return 1
   fi
   if [ "$rc" -eq 4 ]; then

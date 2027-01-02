@@ -164,9 +164,10 @@ hold:
 - non has rendered no *other* reference of that version in the 30 days before
   that. A digest added, changed or removed under the same version is refused:
   the old pods serve the same version, so nothing shows that the new ones
-  took over. Release a new version instead. The history is read for the chart's
-  own folder, so another image of that version run from a folder the app has
-  since been moved out of is not noticed;
+  took over. Release a new version instead;
+- the app on non was not run from another chart folder at a commit read for
+  these rules. That folder's history is not read, so the record is refused; a
+  version non moves to more than 30 days after the app left it is not affected;
 - those 30 days include what non already had when they began, even if the
   commit that put it there is older;
 - every commit read for these rules that was still what `main` said no more than
