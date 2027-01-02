@@ -254,7 +254,8 @@ non_images() { # <rev> <chart>
 # Prints the commit time since which non has rendered exactly <image>, under the
 # same <pull-policy> when only a tag names its content, then the
 # earliest commit time the walk saw it at: pods from then may still be running,
-# because going back to a reference does not restart them. Fails
+# because going back to a reference does not restart them. The last word says
+# whether any of those commits let a node use its cached copy. Fails
 # with status 2 when non rendered another reference of the same version shortly
 # before: old pods could still serve it, and the version would not tell. Fails
 # with status 4, printing the commit, when one that cannot be rendered was still
@@ -262,7 +263,7 @@ non_images() { # <rev> <chart>
 # then is passed over, so that a commit broken for good does not block the chart
 # for ever.
 on_non_since() { # <chart> <image> <version> <images-now> <horizon> <pull-policy>
-  local sha time since="" first="" current=1 closed=0 held same rc ended next=""
+  local sha time since="" first="" cached=no current=1 closed=0 held same rc ended next=""
   git log --format='%H %ct' HEAD -- argocd "charts/$1" charts/common > "$WORK/moves" || return 1
   while read -r sha time; do
     # What a commit put on non stayed there until the next one replaced it.
@@ -312,7 +313,16 @@ on_non_since() { # <chart> <image> <version> <images-now> <horizon> <pull-policy
         }' "$4" "$WORK/then" || rc=$?
       [ "$rc" -eq 0 ] || return "$rc"
     fi
-    if [ "$held" -eq 1 ] && { [ -z "$first" ] || [ "$time" -lt "$first" ]; }; then first="$time"; fi
+    if [ "$held" -eq 1 ]; then
+      if [ -z "$first" ] || [ "$time" -lt "$first" ]; then first="$time"; fi
+      rc=0
+      awk -v image="$2" '$1 == image && $2 != "Always" { found = 1 } END { exit !found }' "$WORK/then" || rc=$?
+      case "$rc" in
+        0) cached=yes ;;
+        1) ;;
+        *) return 1 ;;
+      esac
+    fi
     if [ "$current" -eq 1 ]; then
       same="$held"
       # Under another policy the pods may have taken the tag from a node's cache.
@@ -335,7 +345,7 @@ on_non_since() { # <chart> <image> <version> <images-now> <horizon> <pull-policy
       closed=1
     fi
   done < "$WORK/moves"
-  printf '%s %s' "$since" "$first"
+  printf '%s %s %s' "$since" "$first" "$cached"
 }
 
 # When the first of the suites that ran began.
@@ -351,7 +361,7 @@ tests_started() {
 # Echoes the digest non ran for <image>, or explains why that cannot be known.
 digest_on_non() { # <chart> <image> <pull-policy> <version> <images-now>
   local chart="$1" image="$2" policy="$3" version="$4" now="$5"
-  local ref repo tag digest="" hub pushed="" found since first started rc=0
+  local ref repo tag digest="" hub pushed="" found since first cached started rc=0
 
   ref="${image%@*}"
   repo=$(repository_of "$image")
@@ -368,7 +378,7 @@ digest_on_non() { # <chart> <image> <pull-policy> <version> <images-now>
     skip "$chart" "commit ${found} cannot be rendered, so it may have run another reference of version ${version} on non. A new release does not help. Run the E2E workflow anew: that clears a passing failure, and otherwise only once its tests start more than $((REUSE_WINDOW / 86400)) days and $((ROLLOUT_MARGIN / 60)) minutes after the change that replaced that commit." >&2
     return 1
   fi
-  read -r since first <<< "$found"
+  read -r since first cached <<< "$found"
   if [ "$rc" -ne 0 ] || [ -z "$since" ]; then
     skip "$chart" "could not tell since when non renders ${image}." >&2
     return 1
@@ -384,6 +394,7 @@ digest_on_non() { # <chart> <image> <pull-policy> <version> <images-now>
     return 0
   fi
   [ "$policy" = Always ] || { skip "$chart" "pull policy is ${policy}, so a node may run an older build of ${tag}." >&2; return 1; }
+  [ "$cached" = no ] || { skip "$chart" "non also ran ${image} without pullPolicy Always lately, so a pod from then may hold an older build from its node's cache. Release a new version." >&2; return 1; }
   [[ "$repo" =~ ^[a-z0-9_-]+/[a-z0-9._-]+$ ]] || { skip "$chart" "${repo} is not a Docker Hub repository." >&2; return 1; }
 
   digest=$(bash "${RESOLVER:-$TOOLS/resolve-image-digest.sh}" "$repo" "$tag") ||
