@@ -241,10 +241,18 @@ the reason, on anything it cannot reproduce:
 - an `image` written as a `repository` and a `tag`.
 
 It also reads, for each commit and for the merged result but not for the base,
-what each non app places in `jdwlabs-non`, and fails when that cannot be read.
+what a non app places in `jdwlabs-non`, and fails when that cannot be read. It
+does so for the apps where the change touches `argocd/`, `charts/common` or the
+app's own chart folder, which are the paths the `record` job reads history by.
 Those images need no record. The `record` job reads them, and a commit it cannot
 read [blocks records](#the-record) after its repair too. While `main` is in that
-state, every pull request fails this check unless it repairs it.
+state for an app, a pull request fails this check if it touches one of those
+paths for the app without repairing it. Docs, and changes to other charts, such
+as their prd rollback, still pass.
+
+To roll back prd for the chart that is broken in that way, put the repair in the
+rollback pull request, in the same commit as the rollback or in an earlier one.
+A repair in a later commit does not help, because each commit is judged.
 
 If the base itself cannot be rendered, every image in the result counts as new,
 so the pull request that repairs it passes when each of them has a record or

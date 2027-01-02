@@ -574,6 +574,83 @@ printf '  repository: org/api\n' >> charts/api/values-non.yaml
 commit explicit
 expect "a correct values-non change passes" 0 "No image change in prd."
 
+# ------------------------------------------- a main already bad for one app ----
+
+git checkout -q -B badnon "$MAIN"
+pin web "1.0.1@$(digest 12)"
+commit "web 1.0.1"
+printf '  repository: "org/web "\n' >> charts/web/values-non.yaml
+commit typo
+BADNON=$(git rev-parse HEAD)
+repair() { sed -i '/repository:/d' charts/web/values-non.yaml; }
+
+pr "$BADNON"
+pin api "1.0.0@$(digest 1)"
+commit rollback
+expect "bad main: a rollback of another app passes" 0 "ran in prd before."
+
+pr "$BADNON"
+echo docs > README.md
+commit docs
+expect "bad main: a docs-only pull request passes" 0 "No image change in prd."
+
+pr "$BADNON"
+pin web "1.0.0@$(digest 11)"
+commit rollback
+expect "bad main: a change of the bad app without its repair is refused" 1 "no test record could be made"
+repair
+commit "repair afterwards"
+expect "bad main: a repair in a later commit is too late" 1 "no test record could be made"
+
+pr "$BADNON"
+pin web "1.0.0@$(digest 11)"
+repair
+commit "rollback and repair"
+expect "bad main: a rollback of the bad app with its repair passes" 0 "ran in prd before."
+
+pr "$BADNON"
+repair
+commit repair
+pin web "1.0.0@$(digest 11)"
+commit rollback
+expect "bad main: the repair may be an earlier commit" 0 "ran in prd before."
+
+cat > "$WORK_DIR/bin/git" <<GIT
+#!/usr/bin/env bash
+[[ "\$1" != diff || "\$*" != *charts/common* ]] || exit 128
+exec $(command -v git) "\$@"
+GIT
+chmod +x "$WORK_DIR/bin/git"
+pr
+pin api "1.0.0@$(digest 1)"
+commit rollback
+expect "a diff that git cannot make is refused" 1 "git could not tell"
+rm "$WORK_DIR/bin/git"
+
+# Only the app list changes here, and the folder it now names is already bad.
+git checkout -q -B spare "$MAIN"
+cp -r charts/web charts/web2
+sed -i 's/^name: .*/name: web2/' charts/web2/Chart.yaml
+printf '  repository: "org/web "\n' >> charts/web2/values-non.yaml
+commit "an unused folder"
+pr "$(git rev-parse HEAD)"
+sed -i 's|chartPath: charts/web$|chartPath: charts/web2|' argocd/non/config.yaml
+commit repoint
+expect "an app moved onto a folder with a bad image is refused" 1 "no test record could be made"
+
+move() { git mv charts/web charts/web2 && sed -i 's/^name: .*/name: web2/' charts/web2/Chart.yaml && sed -i 's|chartPath: charts/web$|chartPath: charts/web2|' argocd/*/config.yaml; }
+pr
+move
+signed org/web 11
+commit move
+expect "a moved chart folder passes" 0 "passed the tests on non."
+pr
+move
+printf '  repository: "org/web "\n' >> charts/web2/values-non.yaml
+signed org/web 11
+commit "move with a typo"
+expect "a moved chart folder with a bad image is refused" 1 "no test record could be made"
+
 # ----------------------------------------------------------------- record ----
 
 git checkout -q -B main "$MAIN"
