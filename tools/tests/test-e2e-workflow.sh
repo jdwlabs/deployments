@@ -137,9 +137,9 @@ assert_eq "ui-live uploads nothing" \
   "$(yq '[.jobs["ui-live"].steps[] | select((.uses // "") | test("upload|cache"))] | length' "$E2E")" "0"
 assert_eq "ui-live keeps reports inside the container" \
   "$(yq '.jobs["ui-live"].steps[] | select((.run // "") | test("docker run")) | .run | test(" -v | --volume|--mount|--trace")' "$E2E")" "false"
-assert_eq "ui-live has a timeout" "$(yq '.jobs["ui-live"].timeout-minutes' "$E2E")" "30"
+assert_eq "ui-live has a timeout" "$(yq '.jobs["ui-live"].timeout-minutes' "$E2E")" "45"
 assert_eq "a hanging browser run fails its step before the job limit" \
-  "$(yq -o=json -I=0 '[.jobs["ui-live"].steps[] | select(has("timeout-minutes")) | .timeout-minutes]' "$E2E")" "[16,10]"
+  "$(yq -o=json -I=0 '[.jobs["ui-live"].steps[] | select(has("timeout-minutes")) | .timeout-minutes]' "$E2E")" "[16,11,10]"
 assert_eq "ui-live can only read contents" "$(yq -o=json -I=0 '.jobs["ui-live"].permissions' "$E2E")" '{"contents":"read"}'
 assert_eq "ui-live waits for the same versions as the gate" \
   "$(yq '.jobs["ui-live"].steps[] | select(.name == "Wait for non to serve them") | .run' "$E2E")" \
@@ -155,6 +155,18 @@ for want in "needs.api-gate.result == 'success'" "github.ref == 'refs/heads/main
     *) no "record requires ${want}" "if: $cond" ;;
   esac
 done
+# Each suite waits out the rollout, and the record is told when each began.
+# shellcheck disable=SC2016
+for job in api-gate ui-live; do
+  assert_eq "$job lets the rollout settle just before its suite" \
+    "$(yq ".jobs[\"$job\"].steps as \$s | \$s | to_entries | .[] | select(.value.id == \"settle\") | \$s[.key + 1].name" "$E2E")" "Run $job against non"
+  assert_eq "$job reports when its suite started" "$(yq ".jobs[\"$job\"].outputs.started" "$E2E")" '${{ steps.settle.outputs.started }}'
+done
+assert_eq "the record reads main as it is when it runs" "$(yq '.jobs.record.steps[0].with.ref' "$E2E")" "refs/heads/main"
+# shellcheck disable=SC2016
+assert_eq "the record is told when both suites started" \
+  "$(yq '.jobs.record.steps[] | select(.id == "digests") | .env.API_STARTED + " " + .env.UI_STARTED' "$E2E")" \
+  '${{ needs.api-gate.outputs.started }} ${{ needs.ui-live.outputs.started }}'
 assert_eq "only the record job can sign"   "$(yq -o=json -I=0 '[.jobs | to_entries | .[] | select(.value.permissions["id-token"] == "write") | .key]' "$E2E")" '["record"]'
 assert_eq "the record job runs no container" "$(yq '[.jobs.record.steps[].run | select(. != null) | select(test("docker"))] | length' "$E2E")" "0"
 assert_eq "ui-live reports a pass only after the suite step"   "$(yq '.jobs["ui-live"].steps | .[-1].id + " " + .[-2].name' "$E2E")" "passed Run ui-live against non"
