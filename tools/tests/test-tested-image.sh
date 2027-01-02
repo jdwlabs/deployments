@@ -799,7 +799,7 @@ on_main 2026-01-03T00:00:00Z broken
 rm charts/api/templates/bad.yaml
 on_main "$(date -u +%Y-%m-%dT%H:%M:%SZ)" repaired
 record true
-only_web "a chart just repaired" "before the tests started"
+only_web "a chart just repaired" "cannot be rendered"
 
 from "$RAN"
 nonpin "1.0.2@$(digest 5)"
@@ -818,14 +818,14 @@ BAD=$(git rev-parse HEAD)
 rm -r charts/api/charts
 nonpin ""
 on_main 2026-01-04T00:00:00Z undone
-# The last test start for which that commit is still recent enough to refuse.
-edge=$(($(date -d 2026-01-03T00:00:00Z +%s) + 30 * 86400 + 600))
+# The last test start for which that commit was replaced recently enough to refuse.
+edge=$(($(date -d 2026-01-04T00:00:00Z +%s) + 30 * 86400 + 600))
 STARTED=$edge record true
-only_web "a commit that cannot be rendered, a window and a margin old" "cannot be rendered"
+only_web "a commit that cannot be rendered, replaced a window and a margin ago" "cannot be rendered"
 assert_has "record: and says that a new release does not help" "A new release does not help" "$WORK_DIR/out"
 STARTED=$((edge + 1)) record true
 assert_eq "record: an older one does not block the chart" "$(recorded)" "$(hex 3)  org/api $(hex 13)  org/web "
-assert_has "record: and is named" "commit $BAD cannot be rendered and is too old" "$WORK_DIR/out"
+assert_has "record: and is named" "commit $BAD cannot be rendered and was replaced too long ago" "$WORK_DIR/out"
 
 # Passing such a commit over does not pass over the switch behind it.
 from "$RAN"
@@ -861,6 +861,28 @@ echo 'late https://late.non.example/VERSION' > "$WORK_DIR/targets"
 STARTED=$recent record true
 assert_eq "record: a commit before the app existed does not refuse it" "$(recorded)" "$(hex 43)  org/late "
 mv "$WORK_DIR/targets.all" "$WORK_DIR/targets"
+
+# ------------------------------------- pods that never pulled what is signed ----
+
+at() { date -d "$1" +%s; }
+appver() { sed -i "s/^appVersion: .*/appVersion: \"$1\"/" charts/api/Chart.yaml; }
+pushed() { hub api 3 "$1"; }
+
+# The build in force when the window opens ran inside it.
+from "$RAN"
+nonpin "1.0.2@$(digest 4)"; on_main 2026-01-03T00:00:00Z first
+nonpin ""; appver 1.0.3; on_main 2026-03-03T00:00:00Z up
+appver 1.0.2; nonpin "1.0.2@$(digest 5)"; on_main 2026-03-04T00:00:00Z other
+STARTED=$(at 2026-03-10T00:00:00Z) record true
+only_web "F2 another build that ran until the window had begun" "cannot tell them apart"
+
+from "$RAN"
+printf '{{ fail "broken" }}\n' > charts/api/templates/bad.yaml
+on_main 2026-01-03T00:00:00Z broken
+rm charts/api/templates/bad.yaml; appver 1.0.3; on_main 2026-03-03T00:00:00Z up
+appver 1.0.2; nonpin "1.0.2@$(digest 5)"; on_main 2026-03-04T00:00:00Z pinned
+STARTED=$(at 2026-03-10T00:00:00Z) record true
+only_web "F2 an unrenderable commit in force when the window opens" "cannot be rendered"
 
 # ----------------------------------------------------------------- settle ----
 
