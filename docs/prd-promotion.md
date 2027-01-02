@@ -156,7 +156,8 @@ hold:
   only the browser suite reaches, that suite passed too;
 - non still serves the expected version after the tests;
 - non's rendered Deployment names that version in its tag, and `main`, read
-  again at this point, has rendered exactly that reference since at least 10
+  again at this point, has rendered exactly that reference (without a digest,
+  with that pull policy too) since at least 10
   minutes before the first suite started. Each test job waits out those
   minutes (`tools/tested-image.sh settle`), so a normal release only runs
   longer;

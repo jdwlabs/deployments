@@ -948,6 +948,12 @@ STARTED=$march record true
 only_web "F3 a helm failure on a past commit" "cannot be rendered"
 rm "$WORK_DIR/bin/helm" "$WORK_DIR/failed-once"
 
+# The tested pods may have used a node's cached build.
+from "$RAN"
+sed -i 's/Always/IfNotPresent/' charts/api/values-non.yaml; on_main 2026-01-03T00:00:00Z cached
+sed -i 's/IfNotPresent/Always/' charts/api/values-non.yaml; on_main 2026-01-09T23:55:00Z always
+STARTED=$recent record true
+only_web "F4 a pull policy changed just before the tests" "before the tests started"
 # ----------------------------------------------------------------- settle ----
 
 cat > "$WORK_DIR/bin/sleep" <<'SLEEP'
