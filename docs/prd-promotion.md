@@ -28,7 +28,8 @@ with releases whose chart content did not change.
    chart `appVersion` bump here (non-only), and dispatches `apps-deployed`.
 2. The `E2E` workflow (`.github/workflows/e2e.yml`, GitHub-hosted) resolves
    the version each entry in `.github/e2e-version-targets` should serve,
-   waits up to 15 minutes for non to serve it, then runs the api-gate suite
+   waits up to 15 minutes for non to serve it and, if the commit is less than
+   10 minutes old, until it is, then runs the api-gate suite
    from the digest-pinned `platform-e2e-api` image against public non. It
    runs on `main`; a dispatch with `-f canary=version` or
    `-f canary=credentials` forces a failure to prove the gate can go red.
@@ -154,10 +155,21 @@ hold:
 - the api-gate job passed, and, for the frontends and servicediscovery, which
   only the browser suite reaches, that suite passed too;
 - non still serves the expected version after the tests;
-- non's rendered Deployment either pins a digest, or uses that version as its
-  tag with `pullPolicy: Always`, and Docker Hub says the tag was last pushed
-  *before* the commit since which non has rendered that reference. The tag has
-  then not changed since before non was told to run it.
+- non's rendered Deployment names that version in its tag, and `main`, read
+  again at this point, has rendered exactly that reference since at least 10
+  minutes before the first suite started. Each test job waits out those
+  minutes (`tools/tested-image.sh settle`), so a normal release only runs
+  longer;
+- non has rendered no *other* reference of that version in the 30 days before
+  that. A digest added, changed or removed under the same version is refused:
+  the old pods serve the same version, so nothing shows that the new ones
+  took over. Release a new version instead;
+- without a digest in the reference, it has `pullPolicy: Always`, and Docker Hub
+  says the tag was last pushed *before* the commit since which non has rendered
+  it. The tag has then not changed since before non was told to run it.
+
+The commit times are those GitHub gives a commit when it is rebased onto
+`main`, which is what makes them the time non could first see it.
 
 A chart that misses one gets a warning in the run and no record; the other
 charts are still recorded. A chart that cannot be rendered, or a signing step
@@ -220,7 +232,8 @@ history.
   the digest is in the chart's history. This includes digests from before
   records existed. They ran in prd, but nothing shows they passed these tests.
 - **A digest from before records existed that never ran in prd** has neither.
-  It passes once non runs it and an `E2E` run records it.
+  It passes once non runs it and an `E2E` run records it, which non can do
+  only for a version it has not lately run with another image.
 - **A pending promotion** opened before its digest was recorded: run `E2E`
   (`gh workflow run e2e.yml -R jdwlabs/deployments`), then re-run the failed
   `tested-image` job.
@@ -231,11 +244,17 @@ history.
 
 ### What it does not prove
 
-- The record does not read the cluster. It rests on the version non reports,
-  Docker Hub's push time and `pullPolicy: Always`. It does not see which image
-  each pod holds: a replica still on the previous version during a rollout, or
-  a service that reports a version it was configured with (servicediscovery
-  takes its version from the pod spec), looks the same.
+- The record does not read the cluster, so it never sees the `imageID` of a
+  running pod: the E2E workflow runs on GitHub's runners with no cluster
+  access. It rests on the version non reports, the 10 minute margin, Docker
+  Hub's push time and `pullPolicy: Always`. Still unproven:
+  - that every replica was replaced. A rollout of more than one replica that
+    stalls with some old pods left, or an Argo CD sync that takes longer than
+    the margin for a reference whose version is already served, looks finished;
+  - that no older build of the same version survives from more than 30 days
+    back, or from a change to non made outside this repository;
+  - what servicediscovery runs beyond its pod spec, which is where it takes the
+    version it reports from.
 - A pass means the suites passed with that image running, not that they
   exercise it. On non, some API paths are answered by a different service than
   on prd.

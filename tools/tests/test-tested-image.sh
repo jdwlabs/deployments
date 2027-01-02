@@ -545,6 +545,7 @@ git checkout -q -B main "$MAIN"
 sed -i 's/appVersion: .*/appVersion: "1.0.2"/' charts/api/Chart.yaml charts/web/Chart.yaml
 git add -A
 GIT_COMMITTER_DATE="2026-01-02T00:00:00Z" git commit -qm "non runs 1.0.2"
+RAN=$(git rev-parse HEAD)
 printf 'api https://api.non.example/actuator/info\nweb https://web.non.example/VERSION\n' > "$WORK_DIR/targets"
 mkdir -p "$SERVED"
 
@@ -557,7 +558,7 @@ reset_non() {
   hub web 13 2026-01-01T23:59:00Z
 }
 record() { # <ui-passed>
-  PATH="$WORK_DIR/bin:$PATH" UI_PASSED="$1" VERSION_FETCH="$WORK_DIR/bin/version" RESOLVER="$WORK_DIR/bin/resolve" \
+  PATH="$WORK_DIR/bin:$PATH" UI_PASSED="$1" API_STARTED="${STARTED-$(date +%s)}" VERSION_FETCH="$WORK_DIR/bin/version" RESOLVER="$WORK_DIR/bin/resolve" \
     bash "$SCRIPT" record "$WORK_DIR/targets" "$WORK_DIR/tested" > "$WORK_DIR/out" 2>&1
   rc=$?
   git checkout -q -- . && git clean -qfd
@@ -613,16 +614,108 @@ assert_eq "record: one chart that cannot be rendered leaves the others recorded"
 assert_eq "record: and the failure is visible" "$((rc != 0))" 1
 git checkout -q main
 
-reset_non
-sed -i 's/Always/IfNotPresent/' charts/api/values-non.yaml
-git commit -qam policy
-record true
-assert_eq "record: a node that may cache the tag proves nothing" "$(recorded)" "$(hex 13)  org/web "
+# on_main <date> <message>: a commit that reached main at that time.
+on_main() { git add -A && GIT_COMMITTER_DATE="$1" git commit -qm "$2"; }
+from() { git checkout -q -B scenario "$1"; reset_non; }
+nonpin() { printf 'image:\n  pullPolicy: Always\n%s' "${1:+  tag: \"$1\"$'\n'}" > charts/api/values-non.yaml; }
+only_web() { # <name> <reason>
+  assert_eq "record: $1 is not recorded" "$(recorded)" "$(hex 13)  org/web "
+  assert_has "record: $1: says why" "$2" "$WORK_DIR/out"
+}
 
-printf 'image:\n  pullPolicy: Always\n  tag: "1.0.2@%s"\n' "$(digest 5)" > charts/api/values-non.yaml
-git commit -qam pinned
+from "$RAN"
+sed -i 's/Always/IfNotPresent/' charts/api/values-non.yaml
+on_main 2026-01-03T00:00:00Z policy
 record true
-assert_eq "record: a pin on non is recorded as it is" "$(recorded)" "$(hex 5)  org/api $(hex 13)  org/web "
+only_web "a node that may cache the tag" "pull policy is IfNotPresent"
+
+from "$RAN"
+nonpin "1.0.2@$(digest 5)"
+on_main 2026-01-03T00:00:00Z pinned
+record true
+only_web "a digest pinned over the same version" "cannot tell them apart"
+
+# The same when main has long held the pin: the old pods may never have gone.
+STARTED=$(date -d 2026-03-01T00:00:00Z +%s) record true
+only_web "a pin that replaced the same version, however long ago the tests ran" "cannot tell them apart"
+
+nonpin ""
+on_main 2026-01-04T00:00:00Z unpinned
+hub api 3 2026-01-01T00:00:00Z
+record true
+only_web "a pin removed for the same version" "cannot tell them apart"
+
+from "$RAN"
+sed -i 's/appVersion: .*/appVersion: "1.0.1"/' charts/api/Chart.yaml
+on_main 2026-01-03T00:00:00Z down
+sed -i 's/appVersion: .*/appVersion: "1.0.2"/' charts/api/Chart.yaml
+nonpin "1.0.2@$(digest 5)"
+on_main 2026-01-04T00:00:00Z up
+record true
+only_web "another build of a version non ran two commits ago" "cannot tell them apart"
+
+# A new version, pinned: only the new reference ever served it.
+from "$RAN"
+sed -i 's/appVersion: .*/appVersion: "1.0.3"/' charts/api/Chart.yaml
+echo 1.0.3 > "$SERVED/api"
+nonpin "1.0.3@$(digest 5)"
+on_main 2026-01-03T00:00:00Z pinned
+record true
+assert_eq "record: a pin of a new version is recorded as it is" "$(recorded)" "$(hex 5)  org/api $(hex 13)  org/web "
+on=$(date -d 2026-01-03T00:00:00Z +%s)
+STARTED=$((on + 600)) record true
+assert_eq "record: tests that began a full margin later count" "$(recorded)" "$(hex 5)  org/api $(hex 13)  org/web "
+STARTED=$((on + 599)) record true
+only_web "a pin younger than the rollout margin" "before the tests started"
+STARTED="" record true
+assert_eq "record: a run that does not say when it started records nothing" "$(recorded)" ""
+
+from "$RAN"
+sed -i 's/appVersion: .*/appVersion: "1.0.3"/' charts/api/Chart.yaml
+echo 1.0.3 > "$SERVED/api"
+printf '{"digest":"%s","tag_last_pushed":"2026-01-01T00:00:00Z"}\n' "$(digest 6)" > "$HUB/org_api_tags_1.0.3"
+on_main "$(date -u +%Y-%m-%dT%H:%M:%SZ)" bump
+record true
+only_web "a tag younger than the rollout margin" "before the tests started"
+
+from "$RAN"
+printf '{{ fail "broken" }}\n' > charts/api/templates/bad.yaml
+on_main 2026-01-03T00:00:00Z broken
+rm charts/api/templates/bad.yaml
+on_main "$(date -u +%Y-%m-%dT%H:%M:%SZ)" repaired
+record true
+only_web "a chart just repaired" "before the tests started"
+
+from "$RAN"
+nonpin "1.0.2@$(digest 5)"
+on_main 2026-03-03T00:00:00Z pinned
+sed -i 's/appVersion: .*/appVersion: "1.0.2" # again/' charts/api/Chart.yaml
+on_main 2026-05-03T00:00:00Z later
+record true
+only_web "the first commit after a switch, months on" "cannot tell them apart"
+
+# ----------------------------------------------------------------- settle ----
+
+cat > "$WORK_DIR/bin/sleep" <<'SLEEP'
+#!/usr/bin/env bash
+echo "$1" >> "$SLEPT"
+SLEEP
+chmod +x "$WORK_DIR/bin/sleep"
+export SLEPT="$WORK_DIR/slept"
+settle() {
+  : > "$SLEPT"; : > "$WORK_DIR/output"
+  PATH="$WORK_DIR/bin:$PATH" GITHUB_OUTPUT="$WORK_DIR/output" bash "$SCRIPT" settle > "$WORK_DIR/out" 2>&1
+}
+from "$RAN"
+settle
+assert_eq "settle: an old commit needs no wait" "$? $(cat "$SLEPT")" "0 "
+assert_has "settle: reports the start time" "started=" "$WORK_DIR/output"
+echo new > NEW
+on_main "$(date -u +%Y-%m-%dT%H:%M:%SZ)" fresh
+settle
+waited=$(cat "$SLEPT")
+assert_eq "settle: a new commit is waited out" "$((${waited:-0} > 590 && ${waited:-0} <= 600))" 1
+git checkout -q main
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
