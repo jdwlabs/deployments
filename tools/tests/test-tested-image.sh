@@ -884,6 +884,38 @@ appver 1.0.2; nonpin "1.0.2@$(digest 5)"; on_main 2026-03-04T00:00:00Z pinned
 STARTED=$(at 2026-03-10T00:00:00Z) record true
 only_web "F2 an unrenderable commit in force when the window opens" "cannot be rendered"
 
+# The way back after a release that never became ready: the old pods stay.
+from "$RAN"
+appver 1.0.3; on_main 2026-01-03T00:00:00Z up
+appver 1.0.2; on_main 2026-01-05T00:00:00Z back
+pushed 2026-01-04T00:00:00Z
+record true
+only_web "F1 a tag pushed again before a version was reverted" "was pushed after"
+
+from "$RAN"
+printf '{{ fail "broken" }}\n' > charts/api/templates/bad.yaml
+on_main 2026-01-03T00:00:00Z broken
+rm charts/api/templates/bad.yaml
+on_main 2026-01-05T00:00:00Z repaired
+pushed 2026-01-04T00:00:00Z
+STARTED=$recent record true
+only_web "F1 a tag pushed again while the chart was broken" "cannot be rendered"
+STARTED=$(at 2026-03-01T00:00:00Z) record true
+only_web "F1 the same, once the broken commit is old" "was pushed after"
+
+# The earlier run of the reference began before the window and before its last commit.
+from "$RAN"
+echo '# note' >> charts/api/values.yaml
+on_main 2026-01-20T00:00:00Z note
+appver 1.0.3; on_main 2026-03-01T00:00:00Z up
+appver 1.0.2; on_main 2026-03-10T00:00:00Z back
+pushed 2026-01-10T00:00:00Z
+STARTED=$(at 2026-03-11T00:00:00Z) record true
+only_web "F1 a tag pushed again during the run that the window opens in" "was pushed after"
+pushed 2026-01-01T00:00:00Z
+STARTED=$(at 2026-03-11T00:00:00Z) record true
+assert_eq "record: F1 a tag not pushed since that run began is recorded" "$(recorded)" "$(hex 3)  org/api $(hex 13)  org/web "
+
 # ----------------------------------------------------------------- settle ----
 
 cat > "$WORK_DIR/bin/sleep" <<'SLEEP'
