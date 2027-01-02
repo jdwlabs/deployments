@@ -956,6 +956,21 @@ STARTED=$recent record true
 only_web "F4 a pull policy changed just before the tests" "before the tests started"
 STARTED=$(at 2026-01-12T00:00:00Z) record true
 only_web "a tag non ran from the node cache lately" "without pullPolicy Always"
+# The same app, run for a while from another folder, whose history is not read.
+move_api() { sed -i "/- name: api-non/,/chartPath/ s|chartPath: charts/.*|chartPath: charts/$1|" argocd/non/config.yaml; }
+from "$RAN"
+nonpin "1.0.2@$(digest 5)"; on_main 2026-01-03T00:00:00Z settled
+cp -r charts/api charts/apiold
+printf 'image:\n  pullPolicy: Always\n  tag: "1.0.2@%s"\n' "$(digest 4)" > charts/apiold/values-non.yaml
+move_api apiold; on_main 2026-03-01T00:00:00Z elsewhere
+move_api api; on_main 2026-03-02T00:00:00Z back
+STARTED=$march record true
+only_web "another build run from another folder" "from another chart folder"
+appver 1.0.3; nonpin "1.0.3@$(digest 5)"; on_main 2026-04-10T00:00:00Z next
+echo 1.0.3 > "$SERVED/api"
+STARTED=$(at 2026-04-11T00:00:00Z) record true
+assert_eq "record: a version released a window after the move is recorded" "$(recorded)" "$(hex 5)  org/api $(hex 13)  org/web "
+
 # ----------------------------------------------------------------- settle ----
 
 cat > "$WORK_DIR/bin/sleep" <<'SLEEP'
