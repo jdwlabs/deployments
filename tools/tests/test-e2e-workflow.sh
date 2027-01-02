@@ -147,5 +147,24 @@ assert_eq "ui-live waits for the same versions as the gate" \
 assert_eq "the two jobs register users under different run ids" \
   "$(yq '[.jobs[].steps[].env.E2E_RUN_ID | select(. != null)] | unique | length' "$E2E")" "2"
 
+# The signed record is only as good as the conditions it is written under.
+cond=$(yq '.jobs.record.if' "$E2E")
+for want in "needs.api-gate.result == 'success'" "github.ref == 'refs/heads/main'" "(inputs.canary || 'none') == 'none'" '!cancelled()'; do
+  case "$cond" in
+    *"$want"*) ok "record requires ${want}" ;;
+    *) no "record requires ${want}" "if: $cond" ;;
+  esac
+done
+assert_eq "only the record job can sign"   "$(yq -o=json -I=0 '[.jobs | to_entries | .[] | select(.value.permissions["id-token"] == "write") | .key]' "$E2E")" '["record"]'
+assert_eq "the record job runs no container" "$(yq '[.jobs.record.steps[].run | select(. != null) | select(test("docker"))] | length' "$E2E")" "0"
+assert_eq "ui-live reports a pass only after the suite step"   "$(yq '.jobs["ui-live"].steps | .[-1].id + " " + .[-2].name' "$E2E")" "passed Run ui-live against non"
+assert_eq "e2e.yml cannot be called by another workflow" "$(yq '.on | has("workflow_call")' "$E2E")" "false"
+GATE="${ROOT}/.github/workflows/tested-image.yml"
+assert_eq "the required check context is tested-image" "$(yq -o=json -I=0 '.jobs | keys' "$GATE")" '["tested-image"]'
+assert_eq "the check runs main's copy of the workflow" "$(yq -o=json -I=0 '.on | keys' "$GATE")" '["pull_request_target"]'
+assert_eq "the check runs on every pull request to main" "$(yq '.on.pull_request_target | has("paths")' "$GATE")" "false"
+# shellcheck disable=SC2016
+assert_eq "the check checks out the base, never the head"   "$(yq '.jobs["tested-image"].steps[0].with.ref' "$GATE")" '${{ github.event.pull_request.base.sha }}'
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

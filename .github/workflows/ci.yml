@@ -167,12 +167,15 @@ jobs:
           tools/tests/test-require-env.sh tools/tests/test-e2e-expected-versions.sh
           tools/tests/test-wait-for-versions.sh tools/tests/test-e2e-workflow.sh
           tools/tests/test-version-routes.sh
+          tools/tested-image.sh tools/tests/test-tested-image.sh
       - name: E2E gate tooling tests
         run: |
           bash tools/tests/test-require-env.sh
           bash tools/tests/test-e2e-expected-versions.sh
           bash tools/tests/test-wait-for-versions.sh
           bash tools/tests/test-e2e-workflow.sh
+      - name: Tested-image gate tests
+        run: bash tools/tests/test-tested-image.sh
 
   validate-config:
     runs-on: ubuntu-latest
