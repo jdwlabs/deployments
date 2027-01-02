@@ -234,6 +234,12 @@ the reason, on anything it cannot reproduce:
   `.argocd-source*.yaml` override file;
 - an `image` written as a `repository` and a `tag`.
 
+It also reads, for each commit and for the merged result but not for the base,
+what each non app places in `jdwlabs-non`, and fails when that cannot be read.
+Those images need no record. The `record` job reads them, and a commit it cannot
+read [blocks records](#the-record) after its repair too. While `main` is in that
+state, every pull request fails this check unless it repairs it.
+
 If the base itself cannot be rendered, every image in the result counts as new,
 so the pull request that repairs it passes when each of them has a record or
 history.

@@ -539,6 +539,41 @@ pin web "9@$UNTESTED"
 commit "repair and more"
 expect "a repair cannot bring an untested image" 1 "$UNTESTED"
 
+# -------------------------------------- non's own objects, which record reads ----
+
+pr
+printf '  repository: "org/api "\n' >> charts/api/values-non.yaml
+commit typo
+expect "an image with white space that only non renders is refused" 1 "no test record could be made"
+pr "$(git rev-parse HEAD)"
+sed -i '/repository:/d' charts/api/values-non.yaml
+commit repair
+expect "the repair of it passes" 0 "No image change in prd."
+
+pr
+cat > charts/api/templates/nononly.yaml <<'YAML'
+{{- if eq .Release.Namespace "jdwlabs-non" }}
+apiVersion: example.org/v1
+kind: Thing
+metadata:
+  name: thing
+spec:
+  image:
+    repository: org/other
+    tag: "9"
+{{- end }}
+YAML
+commit map
+expect "a repository and tag map that only non renders is refused" 1 "no test record could be made"
+rm charts/api/templates/nononly.yaml
+commit undo
+expect "it is refused in a commit the pull request later undoes" 1 "no test record could be made"
+
+pr
+printf '  repository: org/api\n' >> charts/api/values-non.yaml
+commit explicit
+expect "a correct values-non change passes" 0 "No image change in prd."
+
 # ----------------------------------------------------------------- record ----
 
 git checkout -q -B main "$MAIN"

@@ -195,6 +195,23 @@ prd_images() { # <rev> <out> [<chart>]
   sort -u -o "$out" "$out" || return 1
 }
 
+# The record reads the images of non's own objects, which are no part of what prd
+# runs. A commit where they cannot be read would block records long after its
+# repair, so it must not reach main.
+check_non() { # <rev>
+  local tree="$WORK/tree/$1" name namespace chart files
+  local -a list
+  apps_of "$tree" > "$WORK/apps" || return 1
+  while IFS=$'\t' read -r name namespace chart files; do
+    [ "$namespace" = "$NON_NS" ] || continue
+    read -ra list <<< "$files"
+    render_app "$tree" "$name" "$namespace" "$chart" only "$NON_NS" "${list[@]}" < /dev/null > /dev/null || {
+      echo "::error::what ${name} runs on non cannot be read, so no test record could be made from this commit." >&2
+      return 1
+    }
+  done < "$WORK/apps"
+}
+
 repository_of() {
   local ref="${1%@*}"
   [[ "${ref##*/}" != *:* ]] || ref="${ref%:*}"
@@ -409,6 +426,7 @@ new_images() { # <before> <after>
     : > "$WORK/before"
   fi
   prd_images "$2" "$WORK/after" || return 1
+  check_non "$2" || return 1
   comm -13 "$WORK/before" "$WORK/after" >> "$WORK/new"
 }
 
