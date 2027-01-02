@@ -176,22 +176,58 @@ assert_eq "e2e.yml cannot be called by another workflow" "$(yq '.on | has("workf
 # The step that finds the digests, run as written against a stand-in script.
 yq '.jobs.record.steps[] | select(.id == "digests") | .run' "$E2E" > "$WORK_DIR/digests.sh"
 mkdir -p "$WORK_DIR/step/tools"
-digests() { # <stand-in body>
-  printf 'out="$3"\n: > "$out"\n%s\n' "$1" > "$WORK_DIR/step/tools/tested-image.sh"
+# Implementations of timeout report a command they killed as 124 or as 137, so
+# the step is run with a stand-in for each.
+real_timeout=$(command -v timeout)
+for code in 124 137; do
+  mkdir -p "$WORK_DIR/timeout-$code"
+  cat > "$WORK_DIR/timeout-$code/timeout" <<STAND_IN
+#!/usr/bin/env bash
+"$real_timeout" "\$@"
+rc=\$?
+[ "\$rc" != 124 ] && [ "\$rc" != 137 ] || exit $code
+exit "\$rc"
+STAND_IN
+  chmod +x "$WORK_DIR/timeout-$code/timeout"
+done
+digests() { # <code> <stand-in body>
+  printf 'out="$3"\n: > "$out"\n%s\n' "$2" > "$WORK_DIR/step/tools/tested-image.sh"
   rm -f "$WORK_DIR/tested.txt"; : > "$WORK_DIR/output"
-  (cd "$WORK_DIR/step" && RECORD_LIMIT=2s RUNNER_TEMP="$WORK_DIR" GITHUB_OUTPUT="$WORK_DIR/output" \
-    bash -e -o pipefail "$WORK_DIR/digests.sh") > "$WORK_DIR/step.out" 2>&1
+  (cd "$WORK_DIR/step" && PATH="$WORK_DIR/timeout-$1:$PATH" RECORD_LIMIT_SECONDS=2 RUNNER_TEMP="$WORK_DIR" \
+    GITHUB_OUTPUT="$WORK_DIR/output" bash -e -o pipefail "$WORK_DIR/digests.sh") > "$WORK_DIR/step.out" 2>&1
   rc=$?
 }
-digests 'echo "b  org/b" >> "$out"; echo "a  org/a" >> "$out"'
-assert_eq "record step: a run in time succeeds and signs" "$rc $(cat "$WORK_DIR/output")" "0 found=true"
-assert_eq "record step: and says nothing of a limit" "$(grep -c 'limit' "$WORK_DIR/step.out")" "0"
-digests 'echo "a  org/a" >> "$out"; sleep 30; echo "b  org/b" >> "$out"'
-assert_eq "record step: stopped at the limit, it fails and still signs" "$rc $(cat "$WORK_DIR/output")" "137 found=true"
-assert_eq "record step: only what was finished" "$(cat "$WORK_DIR/tested.txt")" "a  org/a"
-assert_eq "record step: and says what happened" "$(grep -c '::error::the record was stopped' "$WORK_DIR/step.out")" "1"
-digests 'sleep 30'
-assert_eq "record step: stopped with nothing finished, it signs nothing" "$rc $(cat "$WORK_DIR/output")" "137 "
+said() { grep -c "::error::the record $1" "$WORK_DIR/step.out"; }
+for code in 124 137; do
+  digests "$code" 'echo "b  org/b" >> "$out"; echo "a  org/a" >> "$out"'
+  assert_eq "record step ($code): a run in time succeeds and signs" "$rc $(cat "$WORK_DIR/output")" "0 found=true"
+  assert_eq "record step ($code): and reports no error" "$(grep -c '::error::' "$WORK_DIR/step.out")" "0"
+  digests "$code" 'echo "a  org/a" >> "$out"; sleep 30; echo "b  org/b" >> "$out"'
+  assert_eq "record step ($code): stopped at the limit, it fails and still signs" "$rc $(cat "$WORK_DIR/output")" "$code found=true"
+  assert_eq "record step ($code): only what was finished" "$(cat "$WORK_DIR/tested.txt")" "a  org/a"
+  assert_eq "record step ($code): and says that the limit stopped it" "$(said 'was stopped at its limit')" "1"
+  digests "$code" 'sleep 30'
+  assert_eq "record step ($code): stopped with nothing finished, it signs nothing" "$rc $(cat "$WORK_DIR/output")" "$code "
+  # The script's own exit with the same code, as when it runs out of memory.
+  digests "$code" "echo 'a  org/a' >> \"\$out\"; exit $code"
+  assert_eq "record step ($code): an early $code still signs what was finished" "$rc $(cat "$WORK_DIR/output")" "$code found=true"
+  assert_eq "record step ($code): and is not taken for the limit" "$(said 'was stopped at its limit') $(said "ended with exit code $code")" "0 1"
+  digests "$code" 'echo "a  org/a" >> "$out"; kill -KILL $$'
+  assert_eq "record step ($code): a killed script is not taken for the limit" "$(said 'was stopped at its limit') $(said 'ended with exit code')" "0 1"
+  digests "$code" 'exit 1'
+  assert_eq "record step ($code): a failure the script explained adds nothing" "$rc $(grep -c '::error::' "$WORK_DIR/step.out")" "1 0"
+done
+
+# A timeout that kills only the command it started, as some do. The step's output
+# is a pipe, which whatever is left running must not keep open.
+mkdir -p "$WORK_DIR/timeout-alone"
+printf '#!/usr/bin/env bash\nexec "%s" --foreground "$@"\n' "$real_timeout" > "$WORK_DIR/timeout-alone/timeout"
+chmod +x "$WORK_DIR/timeout-alone/timeout"
+printf 'sleep 60\n' > "$WORK_DIR/step/tools/tested-image.sh"
+SECONDS=0
+(cd "$WORK_DIR/step" && PATH="$WORK_DIR/timeout-alone:$PATH" RECORD_LIMIT_SECONDS=2 RUNNER_TEMP="$WORK_DIR" \
+  GITHUB_OUTPUT="$WORK_DIR/output" bash -e -o pipefail "$WORK_DIR/digests.sh" 2>&1) | cat > "$WORK_DIR/step.out"
+assert_eq "record step: a process left running does not hold the step open" "$((SECONDS < 30))" "1"
 
 GATE="${ROOT}/.github/workflows/tested-image.yml"
 assert_eq "the required check context is tested-image" "$(yq -o=json -I=0 '.jobs | keys' "$GATE")" '["tested-image"]'
@@ -207,7 +243,7 @@ assert_eq "a hanging record fails its step before the job limit" \
   "$(yq '[.jobs.record.steps[] | select(.id == "digests") | .timeout-minutes] | .[0]' "$E2E")" "8"
 assert_eq "the job leaves room to sign after it" "$(yq '.jobs.record.timeout-minutes' "$E2E")" "12"
 assert_eq "the record is stopped before its step is" \
-  "$(yq '.jobs.record.steps[] | select(.id == "digests") | .env.RECORD_LIMIT' "$E2E")" "7m"
+  "$(yq '.jobs.record.steps[] | select(.id == "digests") | .env.RECORD_LIMIT_SECONDS' "$E2E")" "420"
 assert_eq "what could be recorded is signed even after a failure" \
   "$(yq '.jobs.record.steps[] | select((.uses // "") | test("actions/attest")) | .if | test("!cancelled\(\)")' "$E2E")" "true"
 
