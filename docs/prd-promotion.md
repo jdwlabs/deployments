@@ -250,6 +250,11 @@ The workflow file itself comes from the pull request, because GitHub blocks
 its own edit, so **look at the diff of `.github/` before approving**: no such
 edit merges without the code owner.
 
+**A missing `tested-image` is not a pass.** GitHub doesn't start it while the
+pull request conflicts with `main`, when its last commit message says
+`[skip ci]`, or while the run of a new outside contributor waits for approval.
+Resolve the conflict, push a commit without those words, or approve the run.
+
 It renders as the tenant's ApplicationSet in `platform` does: every app of every
 `argocd/*/config.yaml` (`*` also matches `/`), each with its own value files in
 order, under its release name and namespace, with the Helm version Argo CD

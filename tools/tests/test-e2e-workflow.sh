@@ -234,11 +234,31 @@ assert_eq "the required check context is tested-image" "$(yq -o=json -I=0 '.jobs
 assert_eq "the check uses an event that GitHub allows here" "$(yq -o=json -I=0 '.on | keys' "$GATE")" '["pull_request"]'
 assert_eq "the check runs on every pull request to main" "$(yq '.on.pull_request | has("paths") or has("paths-ignore")' "$GATE")" "false"
 # The pull request's own copy of the workflow runs, so only the owner may let an
-# edit of it in.
-assert_eq "an edit of the check needs the owner" \
-  "$(awk '$1 == "/.github/" {print $2}' "${ROOT}/.github/CODEOWNERS")" "@jdwillmsen"
-assert_eq "an edit of its script needs the owner" \
-  "$(awk '$1 == "/tools/tested-image.sh" {print $2}' "${ROOT}/.github/CODEOWNERS")" "@jdwillmsen"
+# edit of it in. In CODEOWNERS the last line that matches a path decides.
+owner_of() { # <codeowners file> <path>
+  python3 - "$1" "$2" <<'PY'
+import re, sys
+owner = ""
+for line in open(sys.argv[1]):
+    words = line.split("#")[0].split()
+    if not words:
+        continue
+    pattern = words[0]
+    regex = re.escape(pattern.strip("/")).replace(r"\*\*", ".*").replace(r"\*", "[^/]*")
+    start = "^" if "/" in pattern.rstrip("/") else "(^|.*/)"
+    if re.match(start + regex + ("/" if pattern.endswith("/") else "(/|$)"), sys.argv[2]):
+        owner = " ".join(words[1:])
+print(owner)
+PY
+}
+for path in .github/workflows/tested-image.yml .github/workflows/another.yml .github/CODEOWNERS tools/tested-image.sh; do
+  assert_eq "an edit of ${path} needs the owner" "$(owner_of "${ROOT}/.github/CODEOWNERS" "$path")" "@jdwillmsen"
+done
+{ cat "${ROOT}/.github/CODEOWNERS"; printf '\n/.github/workflows/\n'; } > "$WORK_DIR/CODEOWNERS"
+assert_eq "a later line without an owner is noticed" "$(owner_of "$WORK_DIR/CODEOWNERS" .github/workflows/tested-image.yml)" ""
+assert_eq "the review gate asks for the code owner" \
+  "$(jq -r '.enforcement + " " + ([.rules[] | select(.type == "pull_request") | .parameters.require_code_owner_review] | tostring)' \
+    "${ROOT}/.github/rulesets/prd-promotion-review-gate.json")" "active [true]"
 assert_eq "the check checks out main as it is now, never the head"   "$(yq '.jobs["tested-image"].steps[0].with.ref' "$GATE")" 'refs/heads/main'
 assert_eq "nothing relies on the event's base commit, which can be old" "$(yq '.jobs["tested-image"] | .. | select(tag == "!!str") | select(test("base.sha"))' "$GATE")" ""
 
