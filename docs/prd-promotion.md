@@ -183,8 +183,13 @@ hold:
   than that and that cannot be rendered is named in the log and passed over. A commit with no app for the
   chart on non, before it existed or after it was removed, is not such a commit;
 - without a digest in the reference, it has `pullPolicy: Always`, and Docker Hub
-  says the tag was last pushed *before* the commit since which non has rendered
-  it. The tag has then not changed since before non was told to run it.
+  says the tag was last pushed *before* the earliest commit at which non
+  rendered it, among those that were live in the 30 days before it last moved to
+  it. The run that was live when those days began is followed back to where it
+  started. Going back to a tag, by a revert or by repairing a broken chart, does
+  not restart pods that are still running it, so such a pod can hold what the
+  tag named that much earlier. A tag pushed since gets no record: release a new
+  version.
 
 The commit times are those GitHub gives a commit when it is rebased onto
 `main`, which is what makes them the time non could first see it.
@@ -284,7 +289,8 @@ history.
     stalls with some old pods left, or an Argo CD sync that takes longer than
     the margin for a reference whose version is already served, looks finished;
   - that no older build of the same version survives from more than 30 days
-    back, or from a change to non made outside this repository;
+    back (a release that never became ready for that long keeps the pods before
+    it), or from a change to non made outside this repository;
   - what servicediscovery runs beyond its pod spec, which is where it takes the
     version it reports from.
 - A pass means the suites passed with that image running, not that they
@@ -424,8 +430,10 @@ What remains:
 - a [rollback](#rollback) still passes, because the image ran in prd before;
 - repair non: release a fixed version of the broken service, or revert its
   `appVersion` bump on `main` so that non returns to the version that worked.
-  The next passing `E2E` run records every chart again, and the waiting pull
-  request passes on a re-run.
+  The next passing `E2E` run records the other charts again, and their waiting
+  pull requests pass on a re-run. The reverted service is recorded only if its
+  tag has not been pushed again since non first ran it, and for a digest only
+  under the [rules above](#the-record); otherwise release a fixed version.
 
 A red browser run is narrower: it costs only the frontends and servicediscovery
 their records.

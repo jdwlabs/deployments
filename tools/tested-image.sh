@@ -251,7 +251,9 @@ non_images() { # <rev> <chart>
   [ "$found" -eq 1 ] || { cannot "no app on non deploys ${2}."; return 3; }
 }
 
-# Prints the commit time since which non has rendered exactly <image>. Fails
+# Prints the commit time since which non has rendered exactly <image>, then the
+# earliest commit time the walk saw it at: pods from then may still be running,
+# because going back to a reference does not restart them. Fails
 # with status 2 when non rendered another reference of the same version shortly
 # before: old pods could still serve it, and the version would not tell. Fails
 # with status 4, printing the commit, when one that cannot be rendered was still
@@ -259,7 +261,7 @@ non_images() { # <rev> <chart>
 # then is passed over, so that a commit broken for good does not block the chart
 # for ever.
 on_non_since() { # <chart> <image> <version> <images-now> <horizon>
-  local sha time since="" current=1 rc ended next=""
+  local sha time since="" first="" current=1 closed=0 held rc ended next=""
   git log --format='%H %ct' HEAD -- argocd "charts/$1" charts/common > "$WORK/moves" || return 1
   while read -r sha time; do
     # What a commit put on non stayed there until the next one replaced it.
@@ -270,6 +272,7 @@ on_non_since() { # <chart> <image> <version> <images-now> <horizon>
     case "$rc" in
       0) ;;
       3)
+        [ "$closed" -eq 0 ] || break
         # non ran nothing of this chart here, so the clock starts after it.
         current=0
         [ -n "$since" ] || return 1
@@ -288,28 +291,39 @@ on_non_since() { # <chart> <image> <version> <images-now> <horizon>
         continue
         ;;
     esac
-    awk -v version="$3" '
-      NR == FNR { now[$1] = 1; next }
-      !($1 in now) {
-        ref = $1; sub(/@.*/, "", ref); sub(/.*\//, "", ref)
-        # A reference without a tag could be any version.
-        if (!sub(/.*:/, "", ref) || ref == version) exit 2
-      }' "$4" "$WORK/then" || rc=$?
-    [ "$rc" -eq 0 ] || return "$rc"
+    awk -v image="$2" '$1 == image { found = 1 } END { exit !found }' "$WORK/then" || rc=$?
+    case "$rc" in
+      0) held=1 ;;
+      1) held=0 ;;
+      *) return 1 ;;
+    esac
+    rc=0
+    if [ "$closed" -eq 1 ]; then
+      # Past the window only the start of the run it opens in is looked for.
+      [ "$held" -eq 1 ] || break
+    else
+      awk -v version="$3" '
+        NR == FNR { now[$1] = 1; next }
+        !($1 in now) {
+          ref = $1; sub(/@.*/, "", ref); sub(/.*\//, "", ref)
+          # A reference without a tag could be any version.
+          if (!sub(/.*:/, "", ref) || ref == version) exit 2
+        }' "$4" "$WORK/then" || rc=$?
+      [ "$rc" -eq 0 ] || return "$rc"
+    fi
+    if [ "$held" -eq 1 ] && { [ -z "$first" ] || [ "$time" -lt "$first" ]; }; then first="$time"; fi
     if [ "$current" -eq 1 ]; then
-      rc=0
-      awk -v image="$2" '$1 == image { found = 1 } END { exit !found }' "$WORK/then" || rc=$?
-      case "$rc" in
-        0) since="$time" ;;
-        1) current=0 ;;
-        *) return 1 ;;
-      esac
+      if [ "$held" -eq 1 ]; then since="$time"; else current=0; fi
       [ -n "$since" ] || return 1
     fi
-    # The first commit older than the window was on non when it opened.
-    if [ "$current" -eq 0 ] && [ "$time" -lt $((since - REUSE_WINDOW)) ]; then break; fi
+    # The first commit older than the window was on non when it opened. Only a
+    # tag can be pushed again, so a digest needs nothing older than that.
+    if [ "$current" -eq 0 ] && [ "$time" -lt $((since - REUSE_WINDOW)) ]; then
+      if [ "$held" -eq 0 ] || [[ "$2" =~ $DIGEST_RE ]]; then break; fi
+      closed=1
+    fi
   done < "$WORK/moves"
-  printf '%s' "$since"
+  printf '%s %s' "$since" "$first"
 }
 
 # When the first of the suites that ran began.
@@ -325,7 +339,7 @@ tests_started() {
 # Echoes the digest non ran for <image>, or explains why that cannot be known.
 digest_on_non() { # <chart> <image> <pull-policy> <version> <images-now>
   local chart="$1" image="$2" policy="$3" version="$4" now="$5"
-  local ref repo tag digest="" hub pushed="" since started rc=0
+  local ref repo tag digest="" hub pushed="" found since first started rc=0
 
   ref="${image%@*}"
   repo=$(repository_of "$image")
@@ -333,15 +347,16 @@ digest_on_non() { # <chart> <image> <pull-policy> <version> <images-now>
   [ "$tag" = "$version" ] || { skip "$chart" "renders ${image}, but the run waited for ${version}." >&2; return 1; }
 
   started=$(tests_started)
-  since=$(on_non_since "$chart" "$image" "$version" "$now" $((${started:-0} - REUSE_WINDOW - ROLLOUT_MARGIN))) || rc=$?
+  found=$(on_non_since "$chart" "$image" "$version" "$now" $((${started:-0} - REUSE_WINDOW - ROLLOUT_MARGIN))) || rc=$?
   if [ "$rc" -eq 2 ]; then
     skip "$chart" "non recently ran another reference of version ${version}, and the served version cannot tell them apart. Release a new version." >&2
     return 1
   fi
   if [ "$rc" -eq 4 ]; then
-    skip "$chart" "commit ${since} cannot be rendered, so it may have run another reference of version ${version} on non. A new release does not help. Run the E2E workflow anew: that clears a passing failure, and otherwise only once its tests start more than $((REUSE_WINDOW / 86400)) days and $((ROLLOUT_MARGIN / 60)) minutes after the change that replaced that commit." >&2
+    skip "$chart" "commit ${found} cannot be rendered, so it may have run another reference of version ${version} on non. A new release does not help. Run the E2E workflow anew: that clears a passing failure, and otherwise only once its tests start more than $((REUSE_WINDOW / 86400)) days and $((ROLLOUT_MARGIN / 60)) minutes after the change that replaced that commit." >&2
     return 1
   fi
+  read -r since first <<< "$found"
   if [ "$rc" -ne 0 ] || [ -z "$since" ]; then
     skip "$chart" "could not tell since when non renders ${image}." >&2
     return 1
@@ -361,8 +376,8 @@ digest_on_non() { # <chart> <image> <pull-policy> <version> <images-now>
 
   digest=$(bash "${RESOLVER:-$TOOLS/resolve-image-digest.sh}" "$repo" "$tag") ||
     { skip "$chart" "could not resolve ${image}." >&2; return 1; }
-  # A tag that has not been pushed since non was told to run it names the same
-  # content now as when non's pods pulled it.
+  # A tag that has not been pushed since non was first told to run it names the
+  # same content now as when any of non's pods pulled it.
   hub=$(curl -fsS --max-time 30 "https://hub.docker.com/v2/repositories/${repo}/tags/${tag}") ||
     { skip "$chart" "could not read the push time of ${image}." >&2; return 1; }
   if ! pushed=$(jq -er .tag_last_pushed <<< "$hub") || ! pushed=$(date -d "$pushed" +%s); then
@@ -371,8 +386,8 @@ digest_on_non() { # <chart> <image> <pull-policy> <version> <images-now>
   fi
   [ "$(jq -r .digest <<< "$hub")" = "$digest" ] ||
     { skip "$chart" "${image} moved while it was being read." >&2; return 1; }
-  if [ "$pushed" -ge "$since" ]; then
-    skip "$chart" "${image} was pushed after the commit that moved non to it, so non may run other content." >&2
+  if [ "$pushed" -ge "$first" ]; then
+    skip "$chart" "${image} was pushed after non first ran it, counting from $((REUSE_WINDOW / 86400)) days before its latest move to it, so a pod that never restarted may hold other content. Release a new version." >&2
     return 1
   fi
   printf '%s' "$digest"
