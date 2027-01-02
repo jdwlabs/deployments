@@ -151,16 +151,18 @@ After the tests of an `E2E` run on `main`, its `record` job
 `.github/e2e-version-targets` and signs the digest non ran only if all of these
 hold:
 
-- the api-gate job passed, and, for a target without `/actuator/info`
-  (frontends and servicediscovery), the browser suite passed too;
+- the api-gate job passed, and, for the frontends and servicediscovery, which
+  only the browser suite reaches, that suite passed too;
 - non still serves the expected version after the tests;
 - non's rendered Deployment either pins a digest, or uses that version as its
   tag with `pullPolicy: Always`, and Docker Hub says the tag was last pushed
-  *before* the commit that last moved non to it. The tag has then not changed
-  since before non was told to run it.
+  *before* the commit since which non has rendered that reference. The tag has
+  then not changed since before non was told to run it.
 
 A chart that misses one gets a warning in the run and no record; the other
-charts are still recorded.
+charts are still recorded. A chart that cannot be rendered, or a signing step
+that fails, turns the `record` job red but not the run, so `Promote PRD` still
+follows. The missing record blocks only at the check.
 
 The record is a [GitHub artifact attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations)
 (predicate type `https://jdwlabs.com/attestations/tested-on-non/v1`), signed
@@ -183,13 +185,36 @@ run on a `main` commit, and a file in the repository needs a writer to `main`.
 ### The check
 
 The `tested-image` job (`.github/workflows/tested-image.yml`) runs `main`'s
-copy of the workflow and script, and reads the pull request only as data. It
-renders every app in `argocd/prd/config.yaml` before and after **each commit**
-of the pull request, so an image that arrives through `values.yaml`, a
-template, `appVersion` or a new app counts like a `values-prd.yaml` edit. A pull
-request that brings in no new prd image passes. Each new one needs a digest,
-and either a record or a place in the `values-prd.yaml` history of that chart
-on the base branch.
+copy of the workflow and script, and reads the pull request only as data. Its
+first step renders, with no token; its second asks GitHub for the records.
+
+It renders as the tenant's ApplicationSet in `platform` does: every app of every
+`argocd/*/config.yaml` (`*` also matches `/`), each with its own value files in
+order, under its release name and namespace, with the Helm version Argo CD
+bundles. Every image an object places outside `jdwlabs-non` counts, including
+one from a non app that names another namespace. It does this before and after
+**each commit** of the pull request, and for the result of merging it into its
+base, so an image that arrives through `values.yaml`, a template, `appVersion`
+or a new app counts like a `values-prd.yaml` edit. A pull request that brings in
+no new prd image passes. Each new one needs a digest, and either a record or a
+place in that chart's history: a commit on the base branch that pinned the
+digest in `values-prd.yaml` and rendered it.
+
+Files are read as committed, without `.gitattributes`. The check fails, naming
+the reason, on anything it cannot reproduce:
+
+- a symlink or submodule under `argocd/` or `charts/`, or a `.gitattributes`
+  that sets `filter`, `ident` or `working-tree-encoding`;
+- an app list with a key beside `apps`, an unknown app key, a namespace other
+  than `jdwlabs-prd` or `jdwlabs-non`, or a chart outside `charts/<name>`;
+- a committed subchart (`charts/<name>/charts/`), `requirements.yaml`, a
+  dependency that is not a `file://` chart under `charts/`, or an
+  `.argocd-source*.yaml` override file;
+- an `image` written as a `repository` and a `tag`.
+
+If the base itself cannot be rendered, every image in the result counts as new,
+so the pull request that repairs it passes when each of them has a record or
+history.
 
 - **Rollback** is a revert, or a dispatch with the old `tag@sha256:` reference:
   the digest is in the chart's history. This includes digests from before
@@ -199,6 +224,8 @@ on the base branch.
 - **A pending promotion** opened before its digest was recorded: run `E2E`
   (`gh workflow run e2e.yml -R jdwlabs/deployments`), then re-run the failed
   `tested-image` job.
+- **A renamed chart starts with no history.** Older digests of it then need a
+  record, as does a pin from a commit that no longer renders under these rules.
 - A pull request opened with `GITHUB_TOKEN` (missing App secrets) triggers no
   workflows. Close and reopen it as a person.
 
@@ -214,6 +241,21 @@ on the base branch.
   on prd.
 - It covers the image, not the configuration: a values or template change in
   prd is not tested by this.
+- It sees an image only as a string under a key `image`, or `image.reference`.
+  It misses an image named another way (`imageName`, an argument, an environment
+  variable or a `ConfigMap`), and one that an operator or admission webhook adds
+  in the cluster.
+- Argo CD renders with the cluster's Kubernetes version and API list, the check
+  with Helm's defaults, so a template that branches on `.Capabilities` can
+  differ. So can one that uses the clock or random values. `lookup` is empty in
+  both.
+- It knows only this repository's `argocd/*/config.yaml`. A change to the
+  ApplicationSet in `platform`, another `Application`, parameters set on one in
+  the cluster, or an Argo CD upgrade that changes Helm is not seen. Keep the
+  Helm version in `tested-image.yml` and `e2e.yml` equal to Argo CD's.
+- It judges what `main` was when the check ran. If `main` moves afterwards, the
+  check is not run again.
+- It runs on pull requests only: a direct push to `main` is not judged.
 - A record is not withdrawn if the same digest fails a later run.
 - History is read from `values-prd.yaml`, so a digest merged there counts as
   having run in prd.
@@ -225,7 +267,14 @@ on the base branch.
 
 ### Making the check required (owner, not applied)
 
-Until this is done the check reports and blocks nothing. It goes in a ruleset of
+Until this is done GitHub lets a pull request merge with the check red. The
+release bot does not: it refuses to merge a chart bump when any reported check
+failed or was cancelled, `tested-image` included. A bump moves only `appVersion`,
+which prd's pins override, so the check passes; it fails one if prd would take
+the new version, if a prd app cannot be rendered or judged, or if the job itself
+fails (fetching Helm, for example). Runs are never cancelled by a newer one.
+
+The check goes in a ruleset of
 its own with **no bypass actors**: the existing rulesets let organization
 admins, and two of them the release App, merge past a required check.
 
@@ -234,8 +283,8 @@ request:
 
 1. Merge the workflows. Let one `E2E` run on `main` finish and confirm its
    `record` job lists every chart in `.github/e2e-version-targets`.
-2. Confirm `tested-image` reports on a pull request. Reopen any pull request
-   that was already open.
+2. Confirm `tested-image` reports on a pull request. Rebase or push
+   to any pull request that was already open.
 3. Create the ruleset:
 
    ```bash
@@ -488,8 +537,7 @@ only runs on `main`.
 How a run behaves, for reading a red one:
 
 - **Wait step.** `tools/wait-for-versions.sh` polls each target's
-  `/actuator/info`, a frontend's `/VERSION` or servicediscovery's `/version`,
-  for up to 15 minutes. Each fetch is capped at
+  `/actuator/info`, or a frontend's `/VERSION`, for up to 15 minutes. Each fetch is capped at
   `FETCH_TIMEOUT_SECONDS` (default 10), so the worst case is the wait plus one
   fetch cap, and the step carries `timeout-minutes: 16`. A malformed line in
   the expected-versions file exits 2 instead of being skipped.

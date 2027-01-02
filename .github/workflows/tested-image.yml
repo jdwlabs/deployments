@@ -5,8 +5,10 @@ name: Tested Image
 #
 # pull_request_target, so the check that runs is main's, not the pull request's
 # own edit of it. Nothing from the pull request is executed: its commits are
-# fetched as data and its charts are only rendered, with no token in reach of
-# helm.
+# fetched as data and its charts are only rendered, in a step that has no token.
+#
+# No concurrency group: a cancelled run leaves a check that the release bot
+# reads as a failure.
 on:
   pull_request_target:
     branches:
@@ -18,10 +20,6 @@ on:
       - edited
 
 permissions: {}
-
-concurrency:
-  group: tested-image-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
 
 jobs:
   # The job name is the required status check context.
@@ -35,20 +33,29 @@ jobs:
       - name: Checkout the base branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          # Not the event's base commit: that one can be behind main, and then
+          # the check would run an old copy of itself.
+          ref: refs/heads/main
           fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Helm
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e  # v5.1.0
+        with:
+          # The version ArgoCD bundles, so that the render is the one it makes.
+          version: v4.2.1
+
+      - name: List the images new to prd
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          base=$(git rev-parse HEAD)
+          git fetch -q origin "refs/pull/${PR}/head"
+          bash tools/tested-image.sh render "$base" "$HEAD_SHA" "$RUNNER_TEMP/new-images.txt"
 
       - name: Require a test record for every new prd image
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          git fetch -q origin "refs/pull/${PR}/head"
-          bash tools/tested-image.sh check "$BASE_SHA" "$HEAD_SHA"
+        run: bash tools/tested-image.sh verify "$RUNNER_TEMP/new-images.txt"

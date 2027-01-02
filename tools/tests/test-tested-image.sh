@@ -1,10 +1,17 @@
 #!/usr/bin/env bash
 # Tests for tools/tested-image.sh. gh, the registry and non are faked; git and
 # helm are real, on a small fixture repository.
+#
+# The fake gh only matches the subject, signer identity and ref the script asks
+# for. It does not prove that GitHub's verification accepts a real record, that
+# the predicate type or runner filters work, or that the workflow's permissions
+# let the record be read. It also matches the repository name, which the real
+# verification does not: that looks a record up by digest alone. Nor is anything
+# here proof of how Argo CD renders: helm is run, Argo CD is not.
 # shellcheck disable=SC2030,SC2031
 set -uo pipefail
 
-SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/tested-image.sh"
+SCRIPT="${SCRIPT_UNDER_TEST:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/tested-image.sh}"
 WORK_DIR=$(mktemp -d)
 trap 'rm -rf "$WORK_DIR"' EXIT
 PASS=0
@@ -91,11 +98,19 @@ spec:
 YAML
 }
 pin() { printf 'image:\n  tag: "%s"\n' "$2" > "charts/$1/values-prd.yaml"; }
+entry() { # <name> <namespace> <chart> <value-file>...
+  printf '  - name: %s\n    namespace: %s\n    chartPath: charts/%s\n    syncWave: "1"\n    valueFiles:\n' "$1" "$2" "$3"
+  shift 3
+  printf '      - %s\n' "$@"
+}
 config() {
-  mkdir -p argocd/prd
-  { echo "apps:"; for c in "$@"; do
-    printf '  - name: %s-prd\n    chartPath: charts/%s\n    valueFiles:\n      - values.yaml\n      - values-prd.yaml\n' "$c" "$c"
-  done; } > argocd/prd/config.yaml
+  local env
+  for env in prd non; do
+    mkdir -p "argocd/$env"
+    { echo "apps:"; for c in "$@"; do
+      entry "$c-$env" "jdwlabs-$env" "$c" values.yaml "values-$env.yaml"
+    done; } > "argocd/$env/config.yaml"
+  done
 }
 commit() { git add -A && git commit -qm "$1"; }
 
@@ -112,9 +127,15 @@ signed() { # <repo> <digest-number> [git-ref]
   printf 'oci://%s@%s %s@%s %s\n' "$1" "$(digest "$2")" "$SIGNER" "${3:-refs/heads/main}" "${3:-refs/heads/main}" >> "$RECORDS"
 }
 
-pr() { git checkout -q -B pr "$MAIN"; : > "$RECORDS"; }
+BASE=$MAIN
+pr() { git checkout -q -B pr "${1:-$MAIN}"; BASE="${1:-$MAIN}"; : > "$RECORDS"; }
 check() {
-  PATH="$WORK_DIR/bin:$PATH" REPO=org/repo GH_TOKEN=x bash "$SCRIPT" check "$MAIN" "$(git rev-parse HEAD)" > "$WORK_DIR/out" 2>&1
+  local list="$WORK_DIR/new"
+  rm -f "$list"
+  {
+    PATH="$WORK_DIR/bin:$PATH" bash "$SCRIPT" render "$BASE" "$(git rev-parse HEAD)" "$list" &&
+      PATH="$WORK_DIR/bin:$PATH" REPO=org/repo GH_TOKEN=x bash "$SCRIPT" verify "$list"
+  } > "$WORK_DIR/out" 2>&1
 }
 expect() { # <name> <exit> [text]
   check
@@ -156,7 +177,7 @@ expect "a record signed on a branch is refused" 1
 printf 'oci://org/api@%s https://github.com/fork/repo/.github/workflows/e2e.yml@refs/heads/main refs/heads/main\n' "$(digest 3)" > "$RECORDS"
 expect "a record signed by a fork is refused" 1
 signed org/web 3
-expect "a record for another repository is refused" 1
+expect "the record is asked for under the repository prd pulls from" 1
 
 pr
 pin api "1.0.2"
@@ -200,7 +221,7 @@ sed -i 's|repository: org/api|repository: other/api|' charts/api/values.yaml
 pin api "1.0.2@$(digest 3)"
 commit repo
 signed org/api 3
-expect "a record does not carry over to another repository" 1 "other/api"
+expect "a new repository name is a new image to verify" 1 "other/api"
 
 pr
 printf 'image:\n  pullPolicy: Always\n' > charts/api/values-prd.yaml
@@ -214,6 +235,232 @@ commit broken
 check
 rc=$?
 assert_eq "a chart that cannot be rendered fails the check" "$((rc != 0))" 1
+
+
+# ------------------------------------------------- ways to hide an image ----
+
+UNTESTED=$(digest 9)
+evil() { # <file> [<chart>]
+  cat > "charts/${2:-api}/templates/$1" <<YAML
+apiVersion: v1
+kind: Pod
+metadata:
+  name: extra
+spec:
+  containers:
+    - name: x
+      image: "org/api:9@$UNTESTED"
+YAML
+}
+
+# Named to be rendered before the chart's own objects, so that the error is not
+# the last thing read.
+pr
+evil a-first.yaml
+sed -i 's/image: .*/image: "org\/api :9"/' charts/api/templates/a-first.yaml
+commit space
+expect "an image with white space in it is refused, wherever it stands" 1 "cannot be read"
+
+pr
+cat > charts/api/templates/custom.yaml <<'YAML'
+apiVersion: example.org/v1
+kind: Thing
+metadata:
+  name: thing
+spec:
+  image:
+    repository: org/other
+    tag: "9"
+YAML
+commit map
+expect "an image written as a repository and a tag is refused" 1 "cannot be read"
+
+pr
+cat > charts/api/templates/custom.yaml <<'YAML'
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: things.example.org
+spec:
+  versions:
+    - name: v1
+      schema:
+        openAPIV3Schema:
+          properties:
+            image:
+              properties:
+                repository: {type: string}
+                tag: {type: string}
+YAML
+commit schema
+expect "a schema that describes such an image is none" 0 "No image change in prd."
+
+pr
+evil extra.yaml
+echo 'charts/api/templates/extra.yaml export-ignore' > .gitattributes
+commit hidden
+expect "a template marked export-ignore is still rendered" 1 "$UNTESTED"
+
+pr
+echo 'charts/** ident' > .gitattributes
+commit attributes
+expect "an attribute that changes a checkout is refused" 1 "cannot be judged"
+
+pr
+printf 'image:\n  tag: "9@%s"\n' "$UNTESTED" > charts/api/values-canary.yaml
+{ echo "apps:"
+  entry api-canary jdwlabs-prd api values.yaml values-canary.yaml
+  entry api-prd jdwlabs-prd api values.yaml values-prd.yaml
+  entry web-prd jdwlabs-prd web values.yaml values-prd.yaml
+} > argocd/prd/config.yaml
+commit canary
+expect "two prd apps on one chart are rendered apart" 1 "$UNTESTED"
+
+for file in argocd/extra/config.yaml argocd/a/b/config.yaml; do
+  pr
+  printf 'image:\n  tag: "9@%s"\n' "$UNTESTED" > charts/api/values-x.yaml
+  mkdir -p "$(dirname "$file")"
+  { echo "apps:"; entry api-x jdwlabs-prd api values.yaml values-x.yaml; } > "$file"
+  commit other
+  expect "a prd app listed in $file is rendered" 1 "$UNTESTED"
+done
+
+pr
+sed -i '1i namespace: jdwlabs-prd' argocd/non/config.yaml
+commit override
+expect "a key beside apps, which overrides every entry, is refused" 1 "cannot be judged"
+
+pr
+sed -i '0,/jdwlabs-non/s//jdwlabs-staging/' argocd/non/config.yaml
+commit elsewhere
+expect "an unknown namespace is refused" 1 "cannot be judged"
+
+pr
+sed -i '0,/values-non.yaml/s//values-non.yaml\n    extra: x/' argocd/non/config.yaml
+commit extra
+expect "an unknown app key is refused" 1 "cannot be judged"
+
+pr
+sed -i "0,/- values-prd.yaml/s//- 'values-\$ARGOCD_APP_NAME.yaml'/" argocd/prd/config.yaml
+commit substituted
+expect "a value file name Argo CD would rewrite is refused" 1 "cannot be judged"
+
+pr
+evil extra.yaml
+sed -i 's/  name: extra/  name: extra\n  namespace: jdwlabs-prd/' charts/api/templates/extra.yaml
+sed -i '1i {{- if eq .Release.Namespace "jdwlabs-non" }}' charts/api/templates/extra.yaml
+echo '{{- end }}' >> charts/api/templates/extra.yaml
+commit cross
+expect "a non app that places a pod in prd is judged" 1 "$UNTESTED"
+
+pr
+evil extra.yaml
+sed -i '1i {{- if eq .Release.Name "jdwlabs-api-prd" }}' charts/api/templates/extra.yaml
+echo '{{- end }}' >> charts/api/templates/extra.yaml
+commit named
+expect "the chart is rendered under Argo CD's release name" 1 "$UNTESTED"
+
+pr
+mkdir -p charts/lib/templates charts/api/charts
+printf 'apiVersion: v2\nname: lib\nversion: 0.1.0\n' > charts/lib/Chart.yaml
+printf 'dependencies:\n  - name: lib\n    version: 0.1.0\n    repository: file://../lib\n' >> charts/api/Chart.yaml
+cp -r charts/lib "$WORK_DIR/evil-lib"
+cat > "$WORK_DIR/evil-lib/templates/pod.yaml" <<YAML
+apiVersion: v1
+kind: Pod
+metadata:
+  name: vendored
+spec:
+  containers:
+    - name: x
+      image: "org/api:9@$UNTESTED"
+YAML
+helm package "$WORK_DIR/evil-lib" -d charts/api/charts > /dev/null
+commit vendored
+rm -rf "$WORK_DIR/evil-lib"
+expect "a committed subchart, which Argo CD renders as it is, is refused" 1 "cannot be judged"
+
+for name in .argocd-source.yaml .argocd-source-jdwlabs-api-prd.yaml; do
+  pr
+  printf 'helm:\n  parameters:\n    - name: image.tag\n      value: "9@%s"\n' "$UNTESTED" > "charts/api/$name"
+  commit overrides
+  expect "an Argo CD override file ($name) is refused" 1 "cannot be judged"
+done
+
+pr
+printf 'dependencies:\n  - name: far\n    version: 0.1.0\n    repository: https://charts.example.invalid\n' >> charts/api/Chart.yaml
+commit remote
+expect "a dependency from outside the tree is refused" 1 "cannot be judged"
+
+pr
+evil ../hidden.yaml
+ln -s ../hidden.yaml charts/api/templates/link.yaml
+commit link
+expect "a symlink is refused" 1 "cannot be judged"
+
+pr
+evil extra.yaml
+sed -i 's/  name: extra/  name: extra\n  annotations:\n    helm.sh\/hook: test\n    argocd.argoproj.io\/hook: Sync/' charts/api/templates/extra.yaml
+commit hook
+expect "a test hook that Argo CD runs as a sync hook is judged" 1 "$UNTESTED"
+
+pr
+evil extra.yaml
+printf '      image: "org/api:1.0.1@%s"\n' "$(digest 2)" >> charts/api/templates/extra.yaml
+sed -i 's/image: "org\/api:9@.*/image: "org\/api:1.0.1@'"$(digest 2)"'"/;t;' charts/api/templates/extra.yaml
+sed -i '$s/.*/      image: "org\/api:9@'"$UNTESTED"'"/' charts/api/templates/extra.yaml
+commit twice
+expect "the last of two image keys counts, as it does for the cluster" 1 "$UNTESTED"
+
+# A pin that some other value file overrides must not become "ran in prd".
+git checkout -q -B hidden "$MAIN"
+printf 'image:\n  tag: "1.0.1@%s"\n' "$(digest 2)" > charts/api/values-hold.yaml
+pin api "9@$UNTESTED"
+sed -i '0,/- values-prd.yaml/s//- values-prd.yaml\n      - values-hold.yaml/' argocd/prd/config.yaml
+commit "pin hidden by a later value file"
+HIDDEN=$(git rev-parse HEAD)
+pr "$HIDDEN"
+sed -i '/values-hold.yaml/d' argocd/prd/config.yaml
+commit unhide
+expect "a pin that never rendered is not prd history" 1 "has no record"
+
+# Head alone renders nothing new: only the rebased result does.
+git checkout -q -B moved "$MAIN"
+cat > charts/api/templates/optional.yaml <<'YAML'
+{{- if .Values.extraImage }}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: optional
+spec:
+  containers:
+    - name: x
+      image: "{{ .Values.extraImage }}"
+{{- end }}
+YAML
+commit "main gains an optional container"
+MOVED=$(git rev-parse HEAD)
+pr
+printf 'extraImage: "org/api:9@%s"\n' "$UNTESTED" >> charts/api/values-prd.yaml
+commit "set it"
+BASE=$MOVED
+expect "what a rebase onto the base would render is judged" 1 "$UNTESTED"
+
+# ---------------------------------------------- repairing a broken base ----
+
+git checkout -q -B broken "$MAIN"
+printf '{{ fail "broken" }}\n' > charts/web/templates/bad.yaml
+commit broken
+BROKEN=$(git rev-parse HEAD)
+pr "$BROKEN"
+rm charts/web/templates/bad.yaml
+commit repair
+expect "the repair of a chart main cannot render passes" 0 "ran in prd before."
+pr "$BROKEN"
+rm charts/web/templates/bad.yaml
+pin web "9@$UNTESTED"
+commit "repair and more"
+expect "a repair cannot bring an untested image" 1 "$UNTESTED"
 
 # ----------------------------------------------------------------- record ----
 
@@ -248,6 +495,18 @@ assert_eq "record: both charts, without the test hook image" "$(recorded)" "$(he
 record ""
 assert_eq "record: a failed browser run records no frontend" "$(recorded)" "$(hex 3)  org/api "
 
+cp "$WORK_DIR/targets" "$WORK_DIR/targets.all"
+printf 'servicediscovery https://servicediscovery.non.example/actuator/info\n' > "$WORK_DIR/targets"
+git checkout -q -B with-discovery
+chart servicediscovery 1.0.2 31
+GIT_COMMITTER_DATE="2026-01-02T00:00:00Z" commit discovery
+echo 1.0.2 > "$SERVED/servicediscovery"
+record ""
+assert_eq "record: a failed browser run records no servicediscovery" "$(recorded)" ""
+assert_has "record: and says that the browser tests cover it" "tested by the browser suite" "$WORK_DIR/out"
+mv "$WORK_DIR/targets.all" "$WORK_DIR/targets"
+git checkout -q main
+
 echo 1.0.1 > "$SERVED/api"
 record true
 assert_eq "record: a service that no longer serves the version is left out" "$(recorded)" "$(hex 13)  org/web "
@@ -258,6 +517,24 @@ hub api 4 2026-01-02T00:00:01Z
 record true
 assert_eq "record: a tag pushed after non moved to it is left out" "$(recorded)" "$(hex 13)  org/web "
 assert_has "record: says why" "was pushed after" "$WORK_DIR/out"
+
+# A later edit of the same line leaves non on the same reference since 01-02.
+reset_non
+hub api 4 2026-01-04T00:00:00Z
+sed -i 's/^appVersion: .*/appVersion: "1.0.2" # same/' charts/api/Chart.yaml
+GIT_COMMITTER_DATE="2026-01-06T00:00:00Z" git commit -qam cosmetic
+record true
+assert_eq "record: a cosmetic edit does not restart the clock" "$(recorded)" "$(hex 13)  org/web "
+
+reset_non
+git checkout -q -B broken-record
+printf '{{ fail "broken" }}\n' > charts/api/templates/bad.yaml
+commit broken
+rm -f "$WORK_DIR/tested"
+record true
+assert_eq "record: one chart that cannot be rendered leaves the others recorded" "$(recorded)" "$(hex 13)  org/web "
+assert_eq "record: and the failure is visible" "$((rc != 0))" 1
+git checkout -q main
 
 reset_non
 sed -i 's/Always/IfNotPresent/' charts/api/values-non.yaml
