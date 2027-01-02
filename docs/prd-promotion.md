@@ -302,7 +302,12 @@ history.
     back (a release that never became ready for that long keeps the pods before
     it), or from a change to non made outside this repository;
   - what servicediscovery runs beyond its pod spec, which is where it takes the
-    version it reports from.
+    version it reports from;
+  - that the pods answering with that version run that tag. Another tag whose
+    build reports the same version is not told apart from it;
+  - that a move between chart folders is seen when two non apps share a folder.
+    The move is noticed only if no non app used the chart's folder at that
+    commit. Each non app has its own folder today.
 - A pass means the suites passed with that image running, not that they
   exercise it. On non, some API paths are answered by a different service than
   on prd.
