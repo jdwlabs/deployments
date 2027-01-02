@@ -164,6 +164,16 @@ hold:
   that. A digest added, changed or removed under the same version is refused:
   the old pods serve the same version, so nothing shows that the new ones
   took over. Release a new version instead;
+- every commit read for those two rules, and made no more than 30 days and 10
+  minutes before the first suite started, renders. One that does not may have
+  held another reference, so the record is refused. A new release does not help:
+  no version of that chart (of any chart, if `charts/common` or `argocd` was
+  broken) is recorded until a new E2E run starts its tests more than that long
+  after the commit. Re-running only the `record` job keeps the old start time.
+  An image non has replaced by then gets no record from this. A passing failure,
+  such as of the runner, clears with a new run. An older commit that cannot be
+  rendered is named in the log and passed over. A commit with no app for the
+  chart on non, before it existed or after it was removed, is not such a commit;
 - without a digest in the reference, it has `pullPolicy: Always`, and Docker Hub
   says the tag was last pushed *before* the commit since which non has rendered
   it. The tag has then not changed since before non was told to run it.
